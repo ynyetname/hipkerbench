@@ -1,4 +1,5 @@
 from __future__ import annotations
+import hashlib
 import json
 import time
 from dataclasses import asdict, dataclass, field
@@ -91,7 +92,8 @@ class LanguageModel(Protocol):
 class HFModel:
     """Qwen2.5-Coder-7B-Instruct in 4-bit"""
  
-    def __init__(self, model_name: str | None = None, device_map: str = "auto"):
+    def __init__(self, model_name: str | None = None, device_map: str = "auto",
+                 adapter: str | None = None):
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
  
@@ -119,6 +121,10 @@ class HFModel:
             # Turing (T4) has no FlashAttention; SDPA works everywhere Ampere-.
             attn_implementation="sdpa",
         )
+        if adapter:
+            from peft import PeftModel
+            self.model = PeftModel.from_pretrained(self.model, adapter)
+            self.name = f"{self.name}+{Path(adapter).name}"
         self.model.eval()
         self._torch = torch
  
@@ -190,7 +196,10 @@ def generate_one(
     messages = build_prompt(task.source, spec, retrieved or None)
     # Seed from task, arm and sample so k samples differ from each other but the
     # whole run reproduces.
-    seed = abs(hash(f"{task.uid}|{spec.name}|{sample_idx}")) % (2**31)
+    # hashlib, not hash(): Python salts hash() per process, so the same sample
+    # would get a different seed in every Kaggle session.
+    seed = int(hashlib.sha256(
+        f"{task.uid}|{spec.name}|{sample_idx}".encode()).hexdigest()[:8], 16)
  
     for rnd in range(rounds + 1):
         started = time.time()
@@ -367,3 +376,88 @@ def error_profile(records: list[GenerationRecord]) -> dict[str, int]:
             continue
         counts[a.error_label or "unknown"] = counts.get(a.error_label or "unknown", 0) + 1
     return dict(sorted(counts.items(), key=lambda kv: -kv[1]))
+
+# --------------------------------------------------------------------------
+# Command line
+# --------------------------------------------------------------------------
+
+# Only the `repair` arm gets compiler feedback. Every other arm runs single-shot,
+# as in the paper -- otherwise `base` would silently include a repair round and
+# stop being the paper's baseline.
+REPAIR_ROUNDS = {"repair": 1}
+SFT_ARMS = {"sft", "rag_sft"}
+
+
+def make_retrieve_fn(retriever) -> RetrieveFn:
+    from retrieval import render_hits
+
+    def retrieve(task: Task, spec: PromptSpec) -> list[str]:
+        hits = (retriever.retrieve_random(task.uid) if spec.random_retrieval
+                else retriever.retrieve(task.source))
+        return render_hits(hits)
+
+    return retrieve
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    from config import ensure_dirs
+    from tasks import assert_disjoint, load_tasks, split_tasks
+
+    ap = argparse.ArgumentParser(description="Generate HIP kernels for one or more arms.")
+    ap.add_argument("--arms", default="base,rag", help=f"comma-separated: {','.join(ARMS)}")
+    ap.add_argument("--levels", default="1", help="e.g. 1 or 1,2")
+    ap.add_argument("--k", type=int, default=None, help="samples per task")
+    ap.add_argument("--limit", type=int, default=None, help="first N tasks only (smoke runs)")
+    ap.add_argument("--adapter", default=None, help="LoRA adapter dir, for sft arms only")
+    ap.add_argument("--split", default="test", choices=["test", "train"],
+                    help="train = data for SFT; written to a separate folder")
+    args = ap.parse_args(argv)
+
+    arms = [a.strip() for a in args.arms.split(",") if a.strip()]
+    unknown = [a for a in arms if a not in ARMS]
+    if unknown:
+        raise SystemExit(f"unknown arm(s) {unknown}; choose from {','.join(ARMS)}")
+
+    # One model per process. An adapter run must contain only sft arms, or a
+    # fine-tuned model would write into base.jsonl / rag.jsonl and corrupt them.
+    sft = [a for a in arms if a in SFT_ARMS]
+    if sft and not args.adapter:
+        raise SystemExit(f"{sft} need --adapter; without it they would rerun the base model.")
+    if args.adapter and len(sft) != len(arms):
+        raise SystemExit("With --adapter, pass only sft arms (sft,rag_sft). "
+                         "Run the base-model arms in a separate command.")
+
+    ensure_dirs()
+    levels = tuple(int(x) for x in args.levels.split(","))
+    train, test = split_tasks(load_tasks(levels=levels))
+    assert_disjoint(train, test)
+    tasks = train if args.split == "train" else test
+    if args.limit:
+        tasks = tasks[: args.limit]
+    out_dir = GENERATIONS_DIR / "train" if args.split == "train" else GENERATIONS_DIR
+
+    print(f"{args.split} split: {len(tasks)} tasks, levels {levels}, arms {arms}")
+
+    retrieve = None
+    if any(ARMS[a].use_retrieval for a in arms):
+        from retrieval import BGEEmbedder, Retriever
+        print("loading retriever...")
+        retrieve = make_retrieve_fn(Retriever.load(embedder=BGEEmbedder()))
+
+    print(f"loading {MODEL.base_model}" + (f" + {args.adapter}" if args.adapter else "") + "...")
+    model = HFModel(adapter=args.adapter)
+
+    for arm in arms:
+        rounds = REPAIR_ROUNDS.get(arm, 0)
+        print(f"\n=== {arm} (repair rounds: {rounds}) ===")
+        path = run_arm(tasks, arm, model, retrieve=retrieve, k_samples=args.k,
+                       out_dir=out_dir, max_repair_rounds=rounds)
+        print(summarize(load_records(path)))
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

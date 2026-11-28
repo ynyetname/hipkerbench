@@ -89,6 +89,9 @@ ARMS: dict[str, PromptSpec] = {
     "sft":      PromptSpec("sft"),
     "rag_sft":  PromptSpec("rag_sft", use_retrieval=True),
     "hint":     PromptSpec("hint", use_retrieval=True, portability_hint=True),
+    # Extension #3: same prompt as `rag`, plus one compiler-feedback round.
+    # Repair rounds are assigned per arm in generate.REPAIR_ROUNDS.
+    "repair":   PromptSpec("repair", use_retrieval=True),
 }
 
 def build_prompt(

@@ -1,5 +1,6 @@
 from __future__ import annotations
 import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 import numpy as np
@@ -114,8 +115,10 @@ def hip_cflags(include_dir: Path | None=None) -> list[str]:
         f"-I{inc}",
         "-O3",
         "--expt-relaxed-constexpr",
-        "-Xcompiler", "/Zc:preprocessor",
-        "-allow-unsupported-compiler",
+        # MSVC-only. On Linux gcc would read "/Zc:preprocessor" as an input file
+        # and every kernel would fail to compile -- so only add these on Windows.
+        *(["-Xcompiler", "/Zc:preprocessor", "-allow-unsupported-compiler"]
+          if sys.platform == "win32" else []),
     ]
     
 HIP_CFLAGS=hip_cflags()
@@ -157,7 +160,7 @@ RETRIEVAL=RetrievalConfig()
 class ModelConfig:
     base_model: str = "Qwen/Qwen2.5-Coder-7B-Instruct"
     max_input_tokens: int = 6144
-    max_output_tokens: int = 1536
+    max_new_tokens: int = 1536
     load_in_4bit: bool = True
     lora_r: int = 16
     lora_alpha: int = 32

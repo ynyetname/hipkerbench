@@ -13,6 +13,15 @@ QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 
 MAX_QUERY_CHARS = 1400
 
+def apply_query_prefix(texts) -> list[str]:
+    """Add BGE's query instruction. Queries only -- never passages.
+
+    Module-level so the detail that most affects retrieval quality can be tested
+    without downloading the model.
+    """
+    return [QUERY_PREFIX + t for t in texts]
+
+
 class Embedder(Protocol):
     """Anything that turns text into vectors. A Protocol so tests can inject a
     stub and exercise the whole pipeline without downloading 1.3 GB."""
@@ -28,7 +37,7 @@ class BGEEmbedder:
         self.model = SentenceTransformer(self.model_name, device=device)
         
     def encode(self, texts: Sequence[str], is_query: bool=False) -> np.ndarray:
-        payload = [QUERY_PREFIX + t for t in texts] if is_query else list(texts)
+        payload = apply_query_prefix(texts) if is_query else list(texts)
         vecs=self.model.encode(
             payload,
             batch_size=self.batch_size,

@@ -193,9 +193,13 @@ def evaluate_kernel(
     try:
         from kernelbench.eval import eval_kernel_against_ref
     except ImportError as e:
-        result.raw_error = f"KernelBench not importable: {e}"
-        result.compile_error = CompileError.UNKNOWN
-        return result
+        # Do NOT record this as a compile failure. If KernelBench is missing,
+        # every kernel would silently score as broken and the run would look
+        # like the model failed. Stop the run instead.
+        raise RuntimeError(
+            f"KernelBench is not importable ({e}). Put KernelBench/src on "
+            "PYTHONPATH and install its deps (litellm, python-dotenv, openai)."
+        ) from e
 
     try:
         kb = eval_kernel_against_ref(

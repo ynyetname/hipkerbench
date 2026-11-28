@@ -1,8 +1,8 @@
 REPO_URL = "https://github.com/ynyetname/hipkerbench.git"
-ARMS = "base,rag,rand"
+ARMS = "base,rag"
 LEVELS = "1"
-K = 3
-LIMIT = None          # set to 5 for a ~15 minute smoke run first
+K = 1
+LIMIT = 5             # smoke run. For the real run: ARMS="base,rag,rand,repair", K=3, LIMIT=None
 
 import os
 import subprocess
@@ -28,13 +28,19 @@ os.chdir(REPO)
 sys.path.insert(0, str(REPO))
 
 # dependencies
-sh("pip install -q sentence-transformers bitsandbytes peft accelerate")
+# litellm / python-dotenv / openai: KernelBench imports them at package import time.
+sh("pip install -q sentence-transformers bitsandbytes peft accelerate litellm python-dotenv openai")
 
 # KernelBench
 KB = WORK / "KernelBench"
 if not KB.exists():
     sh(f"git clone -q --depth 1 https://github.com/ScalingIntelligence/KernelBench.git {KB}")
 os.environ["HIPKB_KERNELBENCH"] = str(KB)
+# Make `import kernelbench` work without pip-installing it (its pyproject pins
+# Python 3.10, and Kaggle runs a newer Python).
+os.environ["PYTHONPATH"] = f"{KB / 'src'}:{os.environ.get('PYTHONPATH', '')}"
+sys.path.insert(0, str(KB / "src"))
+sh('python -c "import kernelbench.eval; print(\'kernelbench importable\')"')
 
 # Persist outputs under /kaggle/working so they survive to the session's output.
 os.environ["HIPKB_DATA"] = str(WORK / "hipkb-data")

@@ -35,11 +35,14 @@ class Task:
         return f"Task({self.uid}: {self.name})"
 
 
-def load_tasks(kernelbench_root: str | Path, levels=PAPER_LEVELS) -> list[Task]:
+def load_tasks(kernelbench_root: str | Path | None = None, levels=PAPER_LEVELS) -> list[Task]:
     """Load tasks from a KernelBench checkout.
 
     Expects <root>/KernelBench/level{N}/{problem_id}_{Name}.py
     """
+    if kernelbench_root is None:
+        from config import KERNELBENCH_ROOT
+        kernelbench_root = KERNELBENCH_ROOT
     root = Path(kernelbench_root)
     task_dir = root / "KernelBench" if (root / "KernelBench").is_dir() else root
 

@@ -119,7 +119,9 @@ def build_dataset(
     easy task solved by six arms at k=3 supplies eighteen near-identical
     examples and dominates the gradient.
     """
-    gen_dir = gen_dir or GENERATIONS_DIR
+    # Training data comes from the train-split run, which generate.py writes to
+    # its own folder so it can never mix with the test-split records.
+    gen_dir = gen_dir or (GENERATIONS_DIR / "train")
 
     all_tasks = load_tasks(levels=levels)
     train, test = split_tasks(all_tasks)
