@@ -160,6 +160,9 @@ class HFModel:
         self._torch.cuda.empty_cache()
 
 RetrieveFn = Callable[[Task, PromptSpec], list[str]]
+
+# Consecutive kernels failing inside the HIP headers before the run is stopped.
+TOOLCHAIN_STREAK_LIMIT = 3
  
 def generate_one(
     task: Task,
@@ -236,7 +239,10 @@ def generate_one(
         attempt.compiled = result.compiled
         attempt.correct = result.correct
         attempt.error = result.error_for_prompt()
-        attempt.error_label = (result.compile_error or result.runtime_error or "").__str__()
+        # .value, not str(): str() of a str-Enum gives "CompileError.SYNTAX" on
+        # Python 3.11+, and report.py looks for the plain "syntax" form.
+        label = result.compile_error or result.runtime_error
+        attempt.error_label = label.value if label is not None else ""
         attempt.attribution = result.attribution
         attempt.compliance = result.compliance_issues
         record.attempts.append(attempt)
@@ -292,12 +298,29 @@ def run_arm(
     if verbose:
         print(f"[{spec.name}] {len(todo)} of {len(tasks) * k} to generate")
  
+    toolchain_streak = 0
     with path.open("a", encoding="utf-8") as f:
         for n, (task, sample_idx) in enumerate(todo, start=1):
             record = generate_one(
                 task, spec, model, sample_idx=sample_idx, retrieve=retrieve,
                 max_repair_rounds=max_repair_rounds, device=device,
             )
+            final = record.attempts[-1] if record.attempts else None
+            if final is not None and final.attribution == "toolchain_failure":
+                toolchain_streak += 1
+                if toolchain_streak >= TOOLCHAIN_STREAK_LIMIT:
+                    # Do not write it: a broken-setup record would poison the
+                    # results and be skipped as "done" when the run resumes.
+                    raise SystemExit(
+                        f"\n[{spec.name}] {toolchain_streak} kernels in a row failed "
+                        "inside the HIP headers. That is a setup problem (header "
+                        "version vs CUDA version), not the model. Stopping before it "
+                        "wastes GPU hours. Re-run scripts/setup_hip.py, then delete "
+                        f"{path} and start again.\n\nFirst error:\n"
+                        + truncate_for_prompt(final.error)[:1500]
+                    )
+            else:
+                toolchain_streak = 0
             f.write(record.to_json() + "\n")
             f.flush()                    # survive a hard kill
             if verbose:

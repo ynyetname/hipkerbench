@@ -38,13 +38,69 @@ import subprocess
 import sys
 from pathlib import Path
 
-# See VERSION PIN in the module docstring. Raise this only after confirming your
-# CUDA toolkit is new enough for the APIs the newer headers call.
-ROCM_TAG = "rocm-7.0.2"
+# The HIP headers must match the CUDA toolkit they compile against, in BOTH
+# directions -- verified by compiling a HIP kernel with each combination:
+#
+#   rocm-7.0.2 + CUDA 12.x  -> compiles     rocm-7.0.2 + CUDA 13.x -> fails (35 errors)
+#   rocm-7.2.4 + CUDA 13.x  -> compiles     rocm-7.1+  + CUDA 12.x -> fails
+#
+# Kaggle moved from CUDA 12.8 to 13 in late 2026, which broke a hardcoded pin.
+# So the tag is chosen from the installed nvcc. Override with HIPKB_ROCM_TAG.
+ROCM_TAG_FOR_CUDA = {12: "rocm-7.0.2", 13: "rocm-7.2.4"}
 
 HIP_ROOT = Path.home() / "hip-nvidia"
 INCLUDE = HIP_ROOT / "include"
 SRC = HIP_ROOT / "src"
+TAG_MARKER = INCLUDE / "hip" / ".rocm_tag"
+
+
+def find_nvcc() -> str | None:
+    import os
+    candidates = [shutil.which("nvcc")]
+    for var in ("CUDA_HOME", "CUDA_PATH"):
+        if os.environ.get(var):
+            candidates.append(str(Path(os.environ[var]) / "bin" / "nvcc"))
+    candidates.append("/usr/local/cuda/bin/nvcc")
+    for c in candidates:
+        if c and (Path(c).is_file() or Path(c + ".exe").is_file()):
+            return c
+    return None
+
+
+def cuda_major() -> int | None:
+    """CUDA major version of the nvcc that will compile the kernels."""
+    import re
+    nvcc = find_nvcc()
+    if nvcc:
+        out = subprocess.run([nvcc, "--version"], capture_output=True, text=True).stdout
+        m = re.search(r"release (\d+)\.", out)
+        if m:
+            return int(m.group(1))
+    try:
+        import torch
+        if torch.version.cuda:
+            return int(torch.version.cuda.split(".")[0])
+    except Exception:
+        pass
+    return None
+
+
+def choose_tag() -> str:
+    import os
+    if os.environ.get("HIPKB_ROCM_TAG"):
+        return os.environ["HIPKB_ROCM_TAG"]
+    major = cuda_major()
+    if major is None:
+        print("  WARNING: could not detect the CUDA version; assuming CUDA 12.")
+        return ROCM_TAG_FOR_CUDA[12]
+    if major not in ROCM_TAG_FOR_CUDA:
+        newest = max(ROCM_TAG_FOR_CUDA)
+        print(f"  WARNING: CUDA {major} is untested; using the CUDA {newest} headers.")
+        return ROCM_TAG_FOR_CUDA[newest if major > newest else min(ROCM_TAG_FOR_CUDA)]
+    return ROCM_TAG_FOR_CUDA[major]
+
+
+ROCM_TAG = choose_tag()
 
 # (name, url, sparse path, source subpath, destination inside include/hip)
 REPOS = [
@@ -74,7 +130,7 @@ def run(cmd: list[str], cwd: Path | None = None) -> None:
 
 
 def clone_sparse(name: str, url: str, sparse_path: str) -> Path:
-    dest = SRC / name
+    dest = SRC / ROCM_TAG / name          # per tag, so switching never reuses a stale clone
     if dest.exists():
         print(f"  {name}: already cloned")
         return dest
@@ -89,6 +145,11 @@ def main() -> int:
     if not shutil.which("git"):
         print("ERROR: git not found on PATH.")
         return 1
+
+    print(f"CUDA {cuda_major() or '?'} detected -> HIP headers {ROCM_TAG}")
+    if TAG_MARKER.is_file() and TAG_MARKER.read_text().strip() == ROCM_TAG:
+        print(f"Already set up for {ROCM_TAG} at {INCLUDE}")
+        return 0
 
     SRC.mkdir(parents=True, exist_ok=True)
     INCLUDE.mkdir(parents=True, exist_ok=True)
@@ -123,6 +184,7 @@ def main() -> int:
         print(f"ERROR: assembly incomplete: {[str(p) for p in missing]}")
         return 1
 
+    TAG_MARKER.write_text(ROCM_TAG)
     total = len(list(dst_hip.rglob("*.h")))
     print(f"\nDone. {total} headers at {INCLUDE} ({ROCM_TAG})")
     print("\nSet this so hipkb can find them:")

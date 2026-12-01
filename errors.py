@@ -13,6 +13,7 @@ class CompileError(str, Enum):
     LINK = "link"
     TIMEOUT = "timeout"
     UNKNOWN = "unknown"
+    TOOLCHAIN = "toolchain"                    # error inside the HIP/CUDA headers, not the model's code
 
 class RuntimeError_(str, Enum):
     ILLEGAL_MEMORY = "illegal_memory_access"
@@ -71,10 +72,30 @@ _RUNTIME_PATTERNS: list[tuple[RuntimeError_, re.Pattern]] = [
 ]
 
 
+# A compiler diagnostic line: "<path>(<line>): error" (nvcc) or "<path>:<l>:<c>: error" (gcc/clang).
+_DIAG = re.compile(r"^(?P<path>.+?)(?:\(\d+\)|:\d+:\d+):\s*(?:fatal\s+)?error", re.M)
+
+
+def is_toolchain_error(stderr: str) -> bool:
+    """True when the compile errors come from inside the HIP headers themselves.
+
+    The model's code lives in cuda.cu / main.cpp. If the errors point into
+    .../include/hip/..., the headers do not match the installed CUDA -- every
+    kernel fails identically, and it says nothing about the model.
+    """
+    for m in _DIAG.finditer(stderr or ""):
+        path = m.group("path").replace("\\", "/")
+        if "/include/hip/" in path or "/hip/nvidia_detail/" in path or "/hip/amd_detail/" in path:
+            return True
+    return False
+
+
 def classify_compile(stderr: str) -> CompileError:
     """Bucket a compiler failure. Empty stderr means it built."""
     if not stderr or not stderr.strip():
         return CompileError.UNKNOWN
+    if is_toolchain_error(stderr):
+        return CompileError.TOOLCHAIN
     for label, pattern in _COMPILE_PATTERNS:
         if pattern.search(stderr):
             return label

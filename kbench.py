@@ -94,6 +94,8 @@ class KernelResult:
         if self.correct:
             return "correct"
         if not self.compiled:
+            if self.compile_error is CompileError.TOOLCHAIN:
+                return "toolchain_failure"
             return "compile_failure"
         if self.lint is not None and self.lint.breaks:
             return "platform_artifact"

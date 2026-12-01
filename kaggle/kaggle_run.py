@@ -47,8 +47,9 @@ os.environ["HIPKB_DATA"] = str(WORK / "hipkb-data")
 os.environ["HIPKB_HIP_INCLUDE"] = str(Path.home() / "hip-nvidia" / "include")
 
 # HIP headers
-if not (Path(os.environ["HIPKB_HIP_INCLUDE"]) / "hip" / "hip_runtime.h").is_file():
-    sh("python scripts/setup_hip.py")
+# Always run: it picks the header version matching this machine's CUDA and
+# returns immediately if that version is already installed.
+sh("python scripts/setup_hip.py")
 
 sh("python config.py")
 
