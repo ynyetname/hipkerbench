@@ -16,7 +16,7 @@ def _reload(monkeypatch, **env):
 
 def test_hip_cflags_respects_custom_include():
     flags = cfg.hip_cflags(Path("/custom/inc"))
-    assert "-I/custom/inc" in flags
+    assert f"-I{Path('/custom/inc')}" in flags      # backslashes on Windows, slashes on Linux
     assert "-D__HIP_PLATFORM_NVIDIA__" in flags
 
 def test_laptop_cannot_train_7b_but_kaggle_can():
