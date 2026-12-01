@@ -92,7 +92,7 @@ class LanguageModel(Protocol):
 class HFModel:
     """Qwen2.5-Coder-7B-Instruct in 4-bit"""
  
-    def __init__(self, model_name: str | None = None, device_map: str = "auto",
+    def __init__(self, model_name: str | None = None, device_map: str | dict = "auto",
                  adapter: str | None = None):
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
@@ -470,13 +470,19 @@ def main(argv: list[str] | None = None) -> int:
         retrieve = make_retrieve_fn(Retriever.load(embedder=BGEEmbedder()))
 
     print(f"loading {MODEL.base_model}" + (f" + {args.adapter}" if args.adapter else "") + "...")
-    model = HFModel(adapter=args.adapter)
+    # Pin the model to GPU 0 ("auto" would spread it over both T4s) and test
+    # kernels on GPU 1 when there is one, so they never compete for memory.
+    import torch
+    eval_device = 1 if torch.cuda.device_count() > 1 else 0
+    model = HFModel(adapter=args.adapter, device_map={"": 0})
+    print(f"model on cuda:0, kernels evaluated on cuda:{eval_device}")
 
     for arm in arms:
         rounds = REPAIR_ROUNDS.get(arm, 0)
         print(f"\n=== {arm} (repair rounds: {rounds}) ===")
         path = run_arm(tasks, arm, model, retrieve=retrieve, k_samples=args.k,
-                       out_dir=out_dir, max_repair_rounds=rounds)
+                       out_dir=out_dir, max_repair_rounds=rounds,
+                       device=eval_device)
         print(summarize(load_records(path)))
 
     return 0

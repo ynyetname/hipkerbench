@@ -155,7 +155,7 @@ def kernelbench_importable() -> bool:
         return False
 
 # Evaluation
-def evaluate_kernel(
+def _evaluate_kernel_inprocess(
     task_uid: str,
     arm: str,
     reference_source: str,
@@ -261,3 +261,118 @@ def _absorb(
             result.timing_trusted = profile.trust_timing
 
     return result
+
+
+# --------------------------------------------------------------------------
+# Process isolation
+#
+# A generated kernel that reads or writes out of bounds triggers "illegal memory
+# access". That error is sticky: it poisons the whole CUDA context of the
+# process, and every later CUDA call fails -- including the language model's.
+# The first Kaggle run died exactly this way: kernel 2 crashed the context, then
+# torch.manual_seed() in the model crashed, and the run ended.
+#
+# So every kernel is compiled and run in a fresh child process with its own CUDA
+# context. A bad kernel can only kill its own child. This is also what makes a
+# hanging kernel (an infinite loop on the GPU) survivable: the child is killed
+# after a timeout instead of freezing a 12-hour session.
+# --------------------------------------------------------------------------
+
+def _isolated_child(conn, kwargs: dict, worker=None) -> None:
+    try:
+        conn.send(("ok", (worker or _evaluate_kernel_inprocess)(**kwargs)))
+    except Exception as e:  # noqa: BLE001
+        # Infrastructure faults (KernelBench missing, etc.) must stop the run,
+        # not be scored. Ship them back to the parent to re-raise.
+        conn.send(("fatal", f"{type(e).__name__}: {e}"))
+    finally:
+        conn.close()
+
+
+def _failed_result(kwargs: dict, *, runtime_error: RuntimeError_, message: str,
+                   note: str) -> KernelResult:
+    """Result for a kernel whose child process hung or died without reporting.
+
+    Both happen while the kernel is running, after compilation succeeded --
+    KernelBench reports compile failures normally -- so compiled=True and the
+    failure is a runtime one, attributed to the model.
+    """
+    from prompts import prompt_compliance
+    clean = strip_preamble(kwargs["model_source"])
+    r = KernelResult(task_uid=kwargs["task_uid"], arm=kwargs["arm"],
+                     sample_idx=kwargs.get("sample_idx", 0),
+                     repair_round=kwargs.get("repair_round", 0),
+                     compiled=True, correct=False,
+                     runtime_error=runtime_error, raw_error=message)
+    r.lint = lint_kernel(clean)
+    r.compliance_issues = prompt_compliance(clean)
+    r.metadata["isolation"] = note
+    return r
+
+
+def evaluate_kernel(
+    task_uid: str,
+    arm: str,
+    reference_source: str,
+    model_source: str,
+    *,
+    sample_idx: int = 0,
+    repair_round: int = 0,
+    profile: Profile | None = None,
+    device: int = 0,
+    measure_time: bool | None = None,
+    isolate: bool = True,
+    timeout_s: float | None = None,
+    _worker=None,
+) -> KernelResult:
+    """Compile, verify, and optionally time one kernel -- in its own process.
+
+    `isolate=False` runs in this process; only for debugging, since one bad
+    kernel then takes down whatever else is using the GPU.
+    """
+    kwargs = dict(task_uid=task_uid, arm=arm, reference_source=reference_source,
+                  model_source=model_source, sample_idx=sample_idx,
+                  repair_round=repair_round, profile=profile, device=device,
+                  measure_time=measure_time)
+    if not isolate:
+        return _evaluate_kernel_inprocess(**kwargs)
+
+    import multiprocessing as mp
+
+    if timeout_s is None:
+        timeout_s = EVAL.compile_timeout_s + EVAL.run_timeout_s
+
+    # "spawn", not "fork": a forked child inherits the parent's CUDA state,
+    # which CUDA does not support.
+    ctx = mp.get_context("spawn")
+    parent_conn, child_conn = ctx.Pipe(duplex=False)
+    proc = ctx.Process(target=_isolated_child, args=(child_conn, kwargs, _worker),
+                       daemon=True)
+    proc.start()
+    child_conn.close()
+
+    try:
+        if not parent_conn.poll(timeout_s):
+            proc.kill()
+            proc.join(10)
+            return _failed_result(
+                kwargs, runtime_error=RuntimeError_.TIMEOUT,
+                message=f"kernel did not finish within {timeout_s:.0f}s (killed)",
+                note="timeout")
+        status, payload = parent_conn.recv()
+    except EOFError:
+        proc.join(10)
+        return _failed_result(
+            kwargs, runtime_error=RuntimeError_.UNKNOWN,
+            message=f"evaluation process crashed (exit code {proc.exitcode})",
+            note="crashed")
+    finally:
+        parent_conn.close()
+
+    proc.join(30)
+    if proc.is_alive():
+        proc.kill()
+
+    if status == "fatal":
+        raise RuntimeError(payload)
+    return payload
