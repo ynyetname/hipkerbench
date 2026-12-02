@@ -1,3 +1,4 @@
+"""Fine-tune the base model with LoRA on the SFT dataset."""
 from __future__ import annotations
 import argparse
 import json

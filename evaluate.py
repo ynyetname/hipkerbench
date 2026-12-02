@@ -1,3 +1,4 @@
+"""Re-verify and time every passing kernel, one arm at a time."""
 from __future__ import annotations
 import argparse
 import json

@@ -1,3 +1,4 @@
+"""Build the supervised fine-tuning dataset from train-split generations."""
 from __future__ import annotations
 import argparse
 import json

@@ -1,3 +1,4 @@
+"""Print the results tables for every arm."""
 from __future__ import annotations
 import argparse
 import json
