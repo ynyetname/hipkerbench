@@ -155,6 +155,16 @@ def kernelbench_importable() -> bool:
         return False
 
 # Evaluation
+def _recover_compile_error(prepared_source: str, build_dir: str) -> str | None:
+    """Compile the kernel again and return the error text, or None if it builds."""
+    from kernelbench.eval import load_custom_model
+    try:
+        load_custom_model(prepared_source, {}, build_dir)
+        return None
+    except Exception as e:  # noqa: BLE001
+        return str(e) or type(e).__name__
+
+
 def _evaluate_kernel_inprocess(
     task_uid: str,
     arm: str,
@@ -203,6 +213,7 @@ def _evaluate_kernel_inprocess(
             "PYTHONPATH and install its deps (litellm, python-dotenv, openai)."
         ) from e
 
+    build_dir = str(BUILD_DIR / task_uid / arm / f"s{sample_idx}r{repair_round}")
     try:
         kb = eval_kernel_against_ref(
             original_model_src=reference_source,
@@ -212,7 +223,7 @@ def _evaluate_kernel_inprocess(
             measure_performance=measure_time,
             num_correct_trials=EVAL.n_correctness_trials,
             num_perf_trials=EVAL.n_timing_trials if measure_time else 0,
-            build_dir=str(BUILD_DIR / task_uid / arm / f"s{sample_idx}r{repair_round}"),
+            build_dir=build_dir,
             device=device,
         )
     except Exception as e:  # noqa: BLE001 -- a bad kernel can raise anything
@@ -223,10 +234,20 @@ def _evaluate_kernel_inprocess(
         return result
 
     if kb is None:
-        # KernelBench returns None on lock-file contention, which is not a
-        # kernel failure. Surfacing it as one would corrupt the numbers.
-        result.raw_error = "KernelBench returned None (build lock contention); retry"
-        result.metadata["retryable"] = True
+        # KernelBench returns None, discarding the error, when the compile
+        # message contains "lock" or "No such file or directory". That is meant
+        # for lock-file contention -- but "lock" also matches "block", "blockDim",
+        # "blockIdx", so most real CUDA compile errors end up here. Compile once
+        # more ourselves to recover the actual message.
+        err = _recover_compile_error(prepared, build_dir)
+        if err is None:
+            # It compiled this time, so it really was contention.
+            result.raw_error = "KernelBench returned None (build lock contention); retry"
+            result.metadata["retryable"] = True
+            return result
+        result.raw_error = err
+        result.compile_error = classify_compile(err)
+        result.metadata["recovered_from_lock_heuristic"] = True
         return result
 
     return _absorb(result, kb, measure_time, profile)

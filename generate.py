@@ -436,6 +436,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--adapter", default=None, help="LoRA adapter dir, for sft arms only")
     ap.add_argument("--split", default="test", choices=["test", "train"],
                     help="train = data for SFT; written to a separate folder")
+    ap.add_argument("--no-capacity-check", action="store_true",
+                    help="skip testing whether each task fits in GPU memory")
     args = ap.parse_args(argv)
 
     arms = [a.strip() for a in args.arms.split(",") if a.strip()]
@@ -461,6 +463,15 @@ def main(argv: list[str] | None = None) -> int:
         tasks = tasks[: args.limit]
     out_dir = GENERATIONS_DIR / "train" if args.split == "train" else GENERATIONS_DIR
 
+    import torch
+    eval_device = 1 if torch.cuda.device_count() > 1 else 0
+    if not args.no_capacity_check:
+        from capacity import filter_tasks
+        tasks, excluded = filter_tasks(tasks, device=eval_device)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "excluded_tasks.json").write_text(
+            json.dumps(excluded, indent=2), encoding="utf-8")
+
     print(f"{args.split} split: {len(tasks)} tasks, levels {levels}, arms {arms}")
 
     retrieve = None
@@ -472,8 +483,6 @@ def main(argv: list[str] | None = None) -> int:
     print(f"loading {MODEL.base_model}" + (f" + {args.adapter}" if args.adapter else "") + "...")
     # Pin the model to GPU 0 ("auto" would spread it over both T4s) and test
     # kernels on GPU 1 when there is one, so they never compete for memory.
-    import torch
-    eval_device = 1 if torch.cuda.device_count() > 1 else 0
     model = HFModel(adapter=args.adapter, device_map={"": 0})
     print(f"model on cuda:0, kernels evaluated on cuda:{eval_device}")
 

@@ -4,6 +4,7 @@ from enum import Enum
 
 class CompileError(str, Enum):
     UNKNOWN_HIP_API = "unknown_hip_api"        
+    UNDEFINED_IDENTIFIER = "undefined_identifier"   # a non-hip name the model never declared
     MISSING_INCLUDE = "missing_include"
     HOST_DEVICE_MISUSE = "host_device_misuse"  
     TYPE_MISMATCH = "type_mismatch"
@@ -13,6 +14,7 @@ class CompileError(str, Enum):
     LINK = "link"
     TIMEOUT = "timeout"
     UNKNOWN = "unknown"
+    RESOURCE_LIMIT = "resource_limit"          # e.g. more shared memory than the GPU has
     TOOLCHAIN = "toolchain"                    # error inside the HIP/CUDA headers, not the model's code
 
 class RuntimeError_(str, Enum):
@@ -29,6 +31,14 @@ _COMPILE_PATTERNS: list[tuple[CompileError, re.Pattern]] = [
         r"identifier\s+[\"']hip\w+[\"']\s+is undefined|"
         r"[\"']hip\w+[\"']\s+was not declared|"
         r"use of undeclared identifier\s+[\"']hip\w+[\"']", re.I)),
+    # Patterns below are taken from real nvcc output (the third Kaggle run),
+    # not from guesses -- the guessed versions filed 4 of 5 real errors as unknown.
+    (CompileError.UNDEFINED_IDENTIFIER, re.compile(
+        r"identifier\s+[\"'][A-Za-z_]\w*[\"']\s+is undefined|"
+        r"use of undeclared identifier|was not declared in this scope", re.I)),
+    (CompileError.RESOURCE_LIMIT, re.compile(
+        r"uses too much shared data|too much (?:local|shared|constant) data|"
+        r"too many resources requested", re.I)),
     (CompileError.MISSING_INCLUDE, re.compile(
         r"(?:fatal error|error):\s*[\"'<][\w/\.]+[\"'>]:?\s*No such file", re.I)),
     (CompileError.HOST_DEVICE_MISUSE, re.compile(
@@ -45,6 +55,8 @@ _COMPILE_PATTERNS: list[tuple[CompileError, re.Pattern]] = [
     (CompileError.TYPE_MISMATCH, re.compile(
         r"no (?:suitable )?conversion|cannot convert|"
         r"incompatible (?:types|operands|argument)|"
+        r"expression must have (?:class|pointer|arithmetic|integral)[\w -]* type|"
+        r"has no member|is not a member of|"
         r"no matching function for call|argument of type", re.I)),
     (CompileError.LINK, re.compile(
         r"undefined reference to|ld returned|undefined symbol|"
@@ -53,6 +65,7 @@ _COMPILE_PATTERNS: list[tuple[CompileError, re.Pattern]] = [
     (CompileError.SYNTAX, re.compile(
         r"expected\s+[\"'][^\"']+[\"']|"
         r"error: expected|parse error|"
+        r"(?:type|namespace) name is not allowed|expected an expression|"
         r"unterminated|too many errors emitted", re.I)),
 ]
 
@@ -117,6 +130,8 @@ def classify_runtime(stderr: str, *, values_differed: bool = False) -> RuntimeEr
     return RuntimeError_.UNKNOWN
 
 REPAIRABLE_COMPILE = {
+    CompileError.UNDEFINED_IDENTIFIER,
+    CompileError.RESOURCE_LIMIT,
     CompileError.UNKNOWN_HIP_API,
     CompileError.MISSING_INCLUDE,
     CompileError.HOST_DEVICE_MISUSE,
