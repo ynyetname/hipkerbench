@@ -151,6 +151,11 @@ def evaluate_arm(
 
     with out_path.open("a", encoding="utf-8") as f:
         for n, rec in enumerate(todo, start=1):
+            from config import out_of_time
+            if out_of_time():
+                print(f"[{arm}] time budget reached -- stopping cleanly; "
+                      "the next session resumes from here")
+                break
             task = tasks_by_uid.get(rec.task_uid)
             attempt = winning_attempt(rec)
 

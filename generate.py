@@ -301,6 +301,11 @@ def run_arm(
     toolchain_streak = 0
     with path.open("a", encoding="utf-8") as f:
         for n, (task, sample_idx) in enumerate(todo, start=1):
+            from config import out_of_time
+            if out_of_time():
+                print(f"[{spec.name}] time budget reached after {n - 1} -- stopping "
+                      "cleanly; the next session resumes from here")
+                break
             record = generate_one(
                 task, spec, model, sample_idx=sample_idx, retrieve=retrieve,
                 max_repair_rounds=max_repair_rounds, device=device,

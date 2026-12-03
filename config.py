@@ -258,3 +258,13 @@ if __name__ == "__main__":
     r = validate()
     print(r.render())
     raise SystemExit(0 if r.ok else 1)
+
+def out_of_time() -> bool:
+    """True once the session's time budget (HIPKB_DEADLINE, a Unix time) is used up.
+
+    A Kaggle run that hits the 12-hour limit is killed and can lose its output.
+    Long loops check this and stop cleanly instead; the next session resumes.
+    """
+    import time
+    deadline = os.environ.get("HIPKB_DEADLINE")
+    return bool(deadline) and time.time() > float(deadline)
