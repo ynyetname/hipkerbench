@@ -153,7 +153,7 @@ def table_attribution(profiles: dict[str, Counter]) -> str:
         return "(no generations found)"
 
     arms = _order(profiles)
-    kinds = ["correct", "compile_failure", "platform_artifact", "model_error"]
+    kinds = ["correct", "compile_failure", "platform_artifact", "model_error", "generation_failure"]
 
     head = f"{'outcome':<20}" + "".join(f"{a:>10}" for a in arms)
     lines = [head, "-" * len(head)]

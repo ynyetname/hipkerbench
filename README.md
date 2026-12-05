@@ -81,7 +81,7 @@ conda activate hipkerbench
 pip install -r requirements.txt
 
 git clone https://github.com/ScalingIntelligence/KernelBench.git
-python scripts/setup_hip.py          # fetch HIP headers (3 repos, pinned)
+python scripts/setup_hip.py          # fetch HIP headers matching your CUDA
 python config.py                     # should report no PROBLEMs
 python -m pytest tests/ -q
 ```
@@ -96,13 +96,15 @@ ever doing compile checks anyway.
 
 Accelerator: GPU T4 x2. Internet: On.
 
-```python
-!git clone https://github.com/<you>/<repo>.git && cd <repo>
-!pip install -q -r requirements.txt
-!python scripts/setup_hip.py
-!python corpus.py && python retrieval.py
-!python generate.py --arms base,rag,rand --levels 1 --k 3
-```
+Paste [`kaggle/full_run.py`](kaggle/full_run.py) into one cell and click
+**Save Version -> Save & Run All (Commit)**. It runs every stage, from setup to
+the final report, and skips work that is already done.
+
+The full run needs more than one 12-hour session, so each session stops cleanly
+at 11 hours. If the log ends with `NOT FINISHED YET`, add this notebook's
+output as an input (**Add Input -> Your Work -> Notebook Output Files**) and
+save a new version. It continues where it stopped. `ALL STAGES DONE` means the
+final tables are printed at the end of the log.
 
 ## Workflow
 
@@ -152,13 +154,15 @@ kbench.py       KernelBench adapter for the HIP-on-NVIDIA path
 corpus.py       fetch + chunk HIP docs into reference/example collections
 retrieval.py    bge-large embedding, two-collection search, random control
 generate.py     generation driver with compiler repair, resumable
-evaluate.py     timing pass and fast_p                      (pending)
-sft_data.py     build the repair-trajectory training set    (pending)
-train_sft.py    QLoRA                                       (pending)
-report.py       aggregate into tables                       (pending)
+capacity.py     exclude tasks too big for the GPU's memory
+evaluate.py     timing pass and fast_p
+sft_data.py     build the repair-trajectory training set
+train_sft.py    QLoRA
+report.py       aggregate into tables
 
-scripts/        setup_hip.py, smoke_test.py, kaggle_smoke_test.py
-tests/          98 tests, none requiring a GPU
+kaggle/         full_run.py: the whole experiment in one Kaggle cell
+scripts/        setup_hip.py, smoke_test.py
+tests/          200+ tests, none requiring a GPU
 ```
 
 ## Design notes
@@ -170,12 +174,12 @@ a fast_p table by any route.
 
 **Everything is testable without a GPU.** The `Embedder` and `LanguageModel`
 Protocols exist so the retrieval and generation logic can be exercised with
-stubs. 98 tests run in under a second on any machine.
+stubs. The 200+ tests run in about 20 seconds on any machine.
 
-**Version pinning.** HIP headers are pinned to `rocm-7.0.2` — the newest
-release that still targets CUDA 12. ROCm 7.1+ calls `cudaMemcpyBatchAsync`, a
-CUDA 13 API. The corpus is pinned to the same tag so retrieved documentation
-describes the API the kernels actually compile against.
+**Version pinning.** HIP headers must match the CUDA toolkit in both
+directions, so `scripts/setup_hip.py` picks the tag from the installed nvcc:
+`rocm-7.0.2` for CUDA 12 (ROCm 7.1+ calls `cudaMemcpyBatchAsync`, a CUDA 13
+API) and `rocm-7.2.4` for CUDA 13. The corpus stays pinned to `rocm-7.0.2`.
 
 ## Known limitations
 
@@ -187,3 +191,6 @@ describes the API the kernels actually compile against.
   rendered site including generated API pages, this takes the source tree.
 - Retrieval uses exact cosine search in numpy rather than ChromaDB. At 3,369
   chunks ChromaDB does exact search too, so results are equivalent.
+- The documentation corpus is pinned to ROCm 7.0.2, while Kaggle (CUDA 13)
+  compiles against ROCm 7.2.4 headers. The core HIP API is the same in both, so
+  retrieved documentation still matches what the kernels use.

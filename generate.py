@@ -89,6 +89,14 @@ class LanguageModel(Protocol):
     def chat(self, messages: list[dict[str, str]], *, temperature: float,
              max_new_tokens: int, seed: int | None = None) -> str: ...
  
+class GenerationFailed(Exception):
+    """The model could not produce a response at all (not a model mistake)."""
+
+    def __init__(self, label: str, message: str):
+        super().__init__(message)
+        self.label = label
+
+
 class HFModel:
     """Qwen2.5-Coder-7B-Instruct in 4-bit"""
  
@@ -136,20 +144,40 @@ class HFModel:
         text = self.tokenizer.apply_chat_template(
             messages, tokenize=False, add_generation_prompt=True
         )
-        inputs = self.tokenizer(
-            text, return_tensors="pt", truncation=True,
-            max_length=MODEL.max_input_tokens,
-        ).to(self.model.device)
- 
-        with torch.no_grad():
-            out = self.model.generate(
-                **inputs,
-                max_new_tokens=max_new_tokens,
-                do_sample=temperature > 0,
-                temperature=temperature if temperature > 0 else None,
-                top_p=EVAL.top_p if temperature > 0 else None,
-                pad_token_id=self.tokenizer.eos_token_id,
-            )
+        # No truncation: cutting the end off would remove the part that tells
+        # the model to start answering. An over-long prompt is recorded instead.
+        inputs = self.tokenizer(text, return_tensors="pt").to(self.model.device)
+        n_tokens = inputs["input_ids"].shape[1]
+        if n_tokens > MODEL.max_input_tokens:
+            raise GenerationFailed(
+                "prompt_too_long",
+                f"prompt is {n_tokens} tokens, limit {MODEL.max_input_tokens}")
+
+        def _generate():
+            with torch.no_grad():
+                return self.model.generate(
+                    **inputs,
+                    max_new_tokens=max_new_tokens,
+                    do_sample=temperature > 0,
+                    temperature=temperature if temperature > 0 else None,
+                    top_p=EVAL.top_p if temperature > 0 else None,
+                    pad_token_id=self.tokenizer.eos_token_id,
+                )
+
+        try:
+            out = _generate()
+        except torch.OutOfMemoryError:
+            # Usually fragmentation: free cached blocks and try once more.
+            torch.cuda.empty_cache()
+            try:
+                out = _generate()
+            except torch.OutOfMemoryError:
+                torch.cuda.empty_cache()
+                raise GenerationFailed(
+                    "generation_oom",
+                    f"out of GPU memory generating for a {n_tokens}-token prompt")
+        finally:
+            torch.cuda.empty_cache()
         # Slice off the prompt so we return only what was generated.
         return self.tokenizer.decode(
             out[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True
@@ -206,12 +234,22 @@ def generate_one(
  
     for rnd in range(rounds + 1):
         started = time.time()
-        response = model.chat(
-            messages,
-            temperature=EVAL.temperature if EVAL.k_samples > 1 else 0.0,
-            max_new_tokens=MODEL.max_new_tokens,
-            seed=seed + rnd,
-        )
+        try:
+            response = model.chat(
+                messages,
+                temperature=EVAL.temperature if EVAL.k_samples > 1 else 0.0,
+                max_new_tokens=MODEL.max_new_tokens,
+                seed=seed + rnd,
+            )
+        except GenerationFailed as e:
+            # One prompt the GPU could not handle must not end a 12-hour run.
+            attempt = Attempt(round=rnd, response="",
+                              seconds=round(time.time() - started, 2))
+            attempt.error = str(e)
+            attempt.error_label = e.label
+            attempt.attribution = "generation_failure"
+            record.attempts.append(attempt)
+            break
         attempt = Attempt(round=rnd, response=response,
                           seconds=round(time.time() - started, 2))
  

@@ -107,6 +107,8 @@ if not (DATA / "index" / "reference.npz").is_file():
     sh("python retrieval.py")
 
 common = f"--levels {LEVELS} --k {K}"
+K_TEST = 1                # test split: one sample per task (pass@1)
+test_common = f"--levels {LEVELS} --k {K_TEST}"
 
 # --- 2. train-split generation -------------------------------------------------
 if stage("2. train_gen: kernels for the training tasks"):
@@ -125,11 +127,11 @@ if stage("4. train: QLoRA fine-tune") and not (ADAPTER / "adapter_config.json").
 
 # --- 5. test-split generation, base model ----------------------------------------
 if stage("5. test_gen: base, rag, rand, repair"):
-    sh(f"python generate.py --arms base,rag,rand,repair {common}")
+    sh(f"python generate.py --arms base,rag,rand,repair {test_common}")
 
 # --- 6. test-split generation, fine-tuned model ------------------------------------
 if stage("6. test_gen_sft: sft, rag_sft") and (ADAPTER / "adapter_config.json").is_file():
-    sh(f"python generate.py --arms sft,rag_sft --adapter {ADAPTER} {common}")
+    sh(f"python generate.py --arms sft,rag_sft --adapter {ADAPTER} {test_common}")
 
 # --- 7. evaluate --------------------------------------------------------------------
 if stage("7. evaluate: timing and fast_p"):
