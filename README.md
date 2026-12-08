@@ -106,6 +106,26 @@ output as an input (**Add Input -> Your Work -> Notebook Output Files**) and
 save a new version. It continues where it stopped. `ALL STAGES DONE` means the
 final tables are printed at the end of the log.
 
+### Your own GPU machine (e.g. a V100 server)
+
+[`run_all.py`](run_all.py) runs the same stages on any Linux machine with an
+NVIDIA GPU. A V100 (sm_70) needs **CUDA 12** for both nvcc and PyTorch:
+CUDA 13 dropped GPUs older than Turing.
+
+```bash
+git clone https://github.com/<you>/<repo>.git && cd <repo>
+pip install torch --index-url https://download.pytorch.org/whl/cu126
+pip install -r requirements.txt
+
+python run_all.py --check     # GPU / PyTorch / nvcc checks; changes nothing
+python run_all.py             # everything -> data/report.txt
+```
+
+Rerunning the same command resumes where it stopped. On a cluster with a job
+time limit, pass `--hours` a little under the limit (e.g. `--hours 23.5`) so
+the job stops cleanly instead of being killed. The data folder records which
+GPU produced it, and the run refuses to mix in results from a different GPU.
+
 ## Workflow
 
 ```
@@ -159,6 +179,7 @@ evaluate.py     timing pass and fast_p
 sft_data.py     build the repair-trajectory training set
 train_sft.py    QLoRA
 report.py       aggregate into tables
+run_all.py      the whole experiment on your own GPU machine
 
 kaggle/         full_run.py: the whole experiment in one Kaggle cell
 scripts/        setup_hip.py, smoke_test.py
