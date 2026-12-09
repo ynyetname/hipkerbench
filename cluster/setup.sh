@@ -2,6 +2,7 @@
 # One-time setup on the PARAM Ganga LOGIN node (it has internet; GPU nodes do not).
 #
 #   cd /scratch/$USER/hipkerbench/repo
+#   mkdir -p ../logs
 #   nohup bash cluster/setup.sh > ../logs/setup.log 2>&1 &
 #
 # Safe to run again: every step skips work that is already done.
@@ -25,6 +26,14 @@ echo "workspace: $WS"
 [ -f "$REPO/run_all.py" ] || die "project code not found at $REPO"
 
 step "1/7 container tools"
+# The PyTorch image has no git, and the cluster's own git (1.8) is too old for
+# sparse clones. Install a current git into $WS/tools (on PATH after everything
+# else, so it only supplies git).
+if ! in_container bash -c 'command -v git' > /dev/null; then
+    echo "  installing git into $WS/tools (conda-forge, ~1 min)"
+    in_container conda create -y -q -p "$WS/tools" -c conda-forge --override-channels git \
+        || die "could not install git"
+fi
 in_container bash -c 'python --version; nvcc --version | tail -1; git --version' \
     || die "python/nvcc/git missing inside the container"
 

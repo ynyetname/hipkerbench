@@ -35,6 +35,7 @@ SING="$(find_singularity)" || {
 export PYTHONNOUSERSITE=1                       # ignore ~/.local packages
 export HF_HOME="$WS/cache/hf"
 export PIP_CACHE_DIR="$WS/cache/pip"
+export CONDA_PKGS_DIRS="$WS/cache/conda_pkgs"
 export XDG_CACHE_HOME="$WS/cache/xdg"
 export TORCH_EXTENSIONS_DIR="$WS/cache/torch_extensions"
 export TRITON_CACHE_DIR="$WS/cache/triton"
@@ -49,12 +50,12 @@ fi
 
 # Run a command inside the container. Usage: in_container [--nv] cmd args...
 in_container() {
-    local nv=()
-    if [ "$1" = "--nv" ]; then nv=(--nv); shift; fi
-    "$SING" exec "${nv[@]}" \
+    local nv=""
+    if [ "$1" = "--nv" ]; then nv="--nv"; shift; fi
+    "$SING" exec $nv \
         --home "$FAKE_HOME:/home/$USER" \
         -B /scratch \
         --pwd "$REPO" \
         "$SIF" \
-        bash -c 'export PATH="'"$VENV"'/bin:/usr/local/cuda/bin:$PATH"; exec "$@"' _ "$@"
+        bash -c 'export PATH="'"$VENV"'/bin:/usr/local/cuda/bin:$PATH:'"$WS"'/tools/bin"; exec "$@"' _ "$@"
 }
