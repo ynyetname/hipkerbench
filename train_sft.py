@@ -1,6 +1,7 @@
 """Fine-tune the base model with LoRA on the SFT dataset."""
 from __future__ import annotations
 import argparse
+import math
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -132,6 +133,8 @@ def train(examples: list[SFTExample], cfg: TrainConfig):
     ))
     model.print_trainable_parameters()
 
+    # warmup_ratio was removed in transformers 5; an int warmup_steps works everywhere.
+    steps = cfg.epochs * max(1, len(data) // (cfg.batch_size * cfg.grad_accum))
     args = TrainingArguments(
         output_dir=str(cfg.output_dir),
         num_train_epochs=cfg.epochs,
@@ -139,7 +142,7 @@ def train(examples: list[SFTExample], cfg: TrainConfig):
         gradient_accumulation_steps=cfg.grad_accum,
         learning_rate=cfg.learning_rate,
         lr_scheduler_type="cosine",
-        warmup_ratio=0.03,
+        warmup_steps=math.ceil(0.03 * steps),
         logging_steps=5,
         save_strategy="epoch",
         bf16=supports_bf16(profile),

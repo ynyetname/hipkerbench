@@ -107,7 +107,8 @@ if stage("4. train: QLoRA fine-tune") and not (ADAPTER / "adapter_config.json").
     if hours_left() < 2.5:
         print("Not enough time left this session to train safely -- next session.")
     else:
-        sh("python train_sft.py")
+        if sh("python train_sft.py", check=False):
+            print("Training failed; continuing with the other stages, it is retried next session.")
 
 if stage("5. test_gen: base, rag, rand, repair"):
     sh(f"python generate.py --arms base,rag,rand,repair {test_common}")
