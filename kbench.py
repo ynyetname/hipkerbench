@@ -247,12 +247,31 @@ def _absorb(
 # Each kernel runs in its own process: an illegal memory access poisons the
 # whole CUDA context, and a hung kernel can be killed after a timeout.
 
+def _plain(value: Any) -> Any:
+    """JSON-style copy: anything else (e.g. exception objects) becomes a string."""
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, dict):
+        return {str(k): _plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    if isinstance(value, BaseException):
+        return f"{type(value).__name__}: {value}"
+    return str(value)
+
+
 def _isolated_child(conn, kwargs: dict, worker=None) -> None:
     try:
-        conn.send(("ok", (worker or _evaluate_kernel_inprocess)(**kwargs)))
-    except Exception as e:  # noqa: BLE001
-        # Infrastructure faults are re-raised in the parent, not scored.
-        conn.send(("fatal", f"{type(e).__name__}: {e}"))
+        try:
+            result = (worker or _evaluate_kernel_inprocess)(**kwargs)
+        except Exception as e:  # noqa: BLE001
+            # Infrastructure faults are re-raised in the parent, not scored.
+            conn.send(("fatal", f"{type(e).__name__}: {e}"))
+            return
+        # KernelBench puts exception objects in metadata; one whose class was
+        # defined by the generated code cannot be pickled back to the parent.
+        result.metadata = _plain(result.metadata)
+        conn.send(("ok", result))
     finally:
         conn.close()
 

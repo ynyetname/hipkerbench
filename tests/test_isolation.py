@@ -75,3 +75,10 @@ def test_isolate_false_stays_in_this_process(monkeypatch):
     monkeypatch.setattr(kbench, "_evaluate_kernel_inprocess", W.succeed)
     r = _run(None, isolate=False)
     assert r.metadata["pid"] == os.getpid()
+
+
+def test_unpicklable_metadata_does_not_stop_the_run():
+    r = _run(W.unpicklable_metadata)
+    assert r.compiled and not r.correct
+    assert r.metadata["runtime_error"] == "KernelSaysNo: bad shape"
+    assert r.metadata["nested"] == {"errors": ["ValueError: x"], "n": 3}

@@ -23,6 +23,17 @@ def succeed(**kwargs):
     return r
 
 
+def unpicklable_metadata(**kwargs):
+    """Like KernelBench: an exception object from the generated code in metadata."""
+    class KernelSaysNo(Exception):          # local class: cannot be pickled
+        pass
+    r = KernelResult(task_uid=kwargs["task_uid"], arm=kwargs["arm"],
+                     compiled=True, correct=False)
+    r.metadata["runtime_error"] = KernelSaysNo("bad shape")
+    r.metadata["nested"] = {"errors": [ValueError("x")], "n": 3}
+    return r
+
+
 def crash(**kwargs):
     """Die without reporting anything, like a segfault."""
     os._exit(139)
