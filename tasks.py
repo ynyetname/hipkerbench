@@ -36,10 +36,7 @@ class Task:
 
 
 def load_tasks(kernelbench_root: str | Path | None = None, levels=PAPER_LEVELS) -> list[Task]:
-    """Load tasks from a KernelBench checkout.
-
-    Expects <root>/KernelBench/level{N}/{problem_id}_{Name}.py
-    """
+    """Load tasks from <root>/KernelBench/level{N}/{problem_id}_{Name}.py."""
     if kernelbench_root is None:
         from config import KERNELBENCH_ROOT
         kernelbench_root = KERNELBENCH_ROOT
@@ -70,11 +67,7 @@ def load_tasks(kernelbench_root: str | Path | None = None, levels=PAPER_LEVELS) 
 
 
 def _split_score(uid: str, salt: str) -> float:
-    """Map a task uid to a stable value in [0, 1).
-
-    Hashing rather than shuffling means the split survives adding tasks, running on another machine, or reordering the filesystem. Python's built-in hash()
-    is salted per process and would silently change between runs.
-    """
+    """Map a task uid to a stable value in [0, 1) (hashlib, not the salted hash())."""
     digest = hashlib.sha256(f"{salt}:{uid}".encode()).digest()
     return int.from_bytes(digest[:8], "big") / 2**64
 
@@ -84,9 +77,7 @@ def split_tasks(
     train_frac: float = 0.6,
     salt: str = "hipkb-v1",
 ) -> tuple[list[Task], list[Task]]:
-    """Stratified, deterministic train/test split.
-    Stratified by level because the levels differ enormously in difficulty an unstratified split could hand us a test set that is mostly level 3 and make every arm look broken.
-    """
+    """Deterministic train/test split, stratified by level."""
     if not 0.0 < train_frac < 1.0:
         raise ValueError(f"train_frac must be in (0, 1), got {train_frac}")
 

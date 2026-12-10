@@ -1,20 +1,13 @@
 #!/bin/bash
-# One-time setup on the PARAM Ganga LOGIN node (it has internet; GPU nodes do not).
-#
-#   cd /scratch/$USER/hipkerbench/repo
-#   mkdir -p ../logs
-#   nohup bash cluster/setup.sh > ../logs/setup.log 2>&1 &
-#
-# Safe to run again: every step skips work that is already done.
-# Takes ~30-60 min, mostly downloading the 7B model (~15 GB).
+# One-time setup on the PARAM Ganga login node (GPU nodes have no internet). Re-runnable.
+#   mkdir -p ../logs && nohup bash cluster/setup.sh > ../logs/setup.log 2>&1 &
 set -uo pipefail
 source "$(dirname "$0")/common.sh"
 
 KB_URL=https://github.com/ScalingIntelligence/KernelBench.git
 KB_COMMIT=423217d9fda91e0c2d67e4a43bf62f96f6d104f1     # the version used during development
 
-# HIP releases to try with CUDA 11.8, newest first. rocm-7.0.2 is verified with
-# CUDA 12; whether it (or an older one) compiles with 11.8 is tested below.
+# HIP releases to try with CUDA 11.8, newest first.
 HIP_TAGS="rocm-7.0.2 rocm-6.4.3 rocm-6.3.3 rocm-6.2.4 rocm-6.1.2"
 
 step() { echo; echo "=== $* ==="; }
@@ -26,9 +19,7 @@ echo "workspace: $WS"
 [ -f "$REPO/run_all.py" ] || die "project code not found at $REPO"
 
 step "1/7 container tools"
-# The PyTorch image has no git, and the cluster's own git (1.8) is too old for
-# sparse clones. Install a current git into $WS/tools (on PATH after everything
-# else, so it only supplies git).
+# The image has no git and the cluster's git is too old; install one into $WS/tools.
 if ! in_container bash -c 'command -v git' > /dev/null; then
     echo "  installing git into $WS/tools (conda-forge, ~1 min)"
     in_container conda create -y -q -p "$WS/tools" -c conda-forge --override-channels git \

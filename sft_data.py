@@ -46,11 +46,7 @@ class SFTExample:
         return self.messages + [{"role": "assistant", "content": self.completion}]
 
 def _fence(code: str) -> str:
-    """Wrap a kernel the way the model is asked to emit it.
-
-    Training on bare code would teach it to drop the fence, and then
-    extract_model_new would fail on every generation at inference.
-    """
+    """Wrap a kernel in the code fence the model is asked to emit."""
     return f"```python\n{strip_preamble(code).strip()}\n```"
 
 def examples_from_record(
@@ -65,10 +61,7 @@ def examples_from_record(
     attempts = record.attempts
     if not attempts:
         return out
-    # The prompt the model actually saw. Retrieved context is deliberately NOT
-    # reconstructed: the SFT arm is evaluated without retrieval, and training on
-    # prompts that carry documentation the model will not have at inference is a
-    # train/serve mismatch.
+    # Retrieved context is not reconstructed: the SFT arm runs without retrieval.
     spec = ARMS["base"]
     base_messages = build_prompt(task.source, spec)
 
@@ -86,8 +79,7 @@ def examples_from_record(
                     source_arm=record.arm,
                 ))
         elif include_repair:
-            # Chain the whole history up to this point, so the model sees the
-            # same context it would see at inference during a repair round.
+            # Chain the history, as the model sees it during a repair round.
             prev = attempts[i - 1]
             if not (prev.code and prev.error):
                 continue
@@ -114,14 +106,8 @@ def build_dataset(
     max_per_task: int | None = 2,
     seed: int = 0,
 ) -> list[SFTExample]:
-    """Collect training examples from every arm's generations.
-
-    `max_per_task` caps how many examples one task contributes. Without it, an
-    easy task solved by six arms at k=3 supplies eighteen near-identical
-    examples and dominates the gradient.
-    """
-    # Training data comes from the train-split run, which generate.py writes to
-    # its own folder so it can never mix with the test-split records.
+    """Collect training examples from every arm, at most max_per_task per task."""
+    # Training data comes only from the train-split run.
     gen_dir = gen_dir or (GENERATIONS_DIR / "train")
 
     all_tasks = load_tasks(levels=levels)
@@ -147,8 +133,7 @@ def build_dataset(
             ))
 
     if leaked:
-        # Not an error: generate.py is also run on the train split deliberately,
-        # and the test records simply do not belong here. But it must be visible.
+        # Expected (test records do not belong here), but reported.
         print(f"  skipped {len(leaked)} test-split tasks found in generations")
 
     if max_per_task:
@@ -158,8 +143,7 @@ def build_dataset(
             by_task.setdefault(e.task_uid, []).append(e)
         capped: list[SFTExample] = []
         for group in by_task.values():
-            # Prefer repair examples when trimming -- they are rarer and carry
-            # more signal than another copy of a working kernel.
+            # Prefer repair examples when trimming: they are rarer.
             group.sort(key=lambda e: (e.kind is not ExampleKind.REPAIR, rng.random()))
             capped.extend(group[:max_per_task])
         examples = capped
@@ -168,10 +152,7 @@ def build_dataset(
     return examples
 
 def assert_no_test_leakage(examples: list[SFTExample], test_uids: set[str]) -> None:
-    """The invariant the whole reproduction rests on.
-
-    Called on every build. A leak inflates every SFT number with no symptom.
-    """
+    """Fail if any test task appears in the training data."""
     leaked = {e.task_uid for e in examples} & test_uids
     if leaked:
         raise AssertionError(

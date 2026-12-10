@@ -14,17 +14,12 @@ QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 MAX_QUERY_CHARS = 1400
 
 def apply_query_prefix(texts) -> list[str]:
-    """Add BGE's query instruction. Queries only -- never passages.
-
-    Module-level so the detail that most affects retrieval quality can be tested
-    without downloading the model.
-    """
+    """Add BGE's query instruction. Queries only -- never passages."""
     return [QUERY_PREFIX + t for t in texts]
 
 
 class Embedder(Protocol):
-    """Anything that turns text into vectors. A Protocol so tests can inject a
-    stub and exercise the whole pipeline without downloading 1.3 GB."""
+    """Anything that turns text into vectors (a Protocol, so tests can use a stub)."""
     
     def encode(self, texts: Sequence[str], is_query: bool=False) -> np.ndarray: ...
     
@@ -53,11 +48,7 @@ class Hit:
     score: float
  
     def render(self) -> str:
-        """Format for insertion into a prompt.
- 
-        The header matters: a bare fragment reading 'the flags parameter must be
-        zero' is not usable context. Naming the source and section makes it one.
-        """
+        """Format for a prompt, with a header naming the source and section."""
         where = f"{self.chunk.path}"
         if self.chunk.section:
             where += f" -- {self.chunk.section}"
@@ -154,17 +145,12 @@ class Retriever:
         k_ex = RETRIEVAL.top_k_examples if k_examples is None else k_examples
  
         q = self.embedder.encode([build_query(query)], is_query=True)[0]
-        # Reference first: it is the half the paper found reliably helpful,
-        # and prompt order matters for what the model attends to.
+        # Reference first: it is the half the paper found reliably helpful.
         return self.reference.search(q, k_ref) + self.examples.search(q, k_ex)
  
     def retrieve_random(self, task_uid: str, k_reference: int | None = None,
                         k_examples: int | None = None) -> list[Hit]:
-        """The control arm. Same shape as retrieve(), zero relevance.
- 
-        Seeded from the task id, so rerunning the experiment retrieves the same
-        irrelevant chunks and the arm stays reproducible.
-        """
+        """The control arm: random chunks, seeded from the task id."""
         k_ref = RETRIEVAL.top_k_reference if k_reference is None else k_reference
         k_ex = RETRIEVAL.top_k_examples if k_examples is None else k_examples
  
@@ -180,11 +166,7 @@ class Retriever:
         return hits
  
 def build_query(text: str) -> str:
-    """Trim a reference module down to what bge-large can actually read.
- 
-    Keeps the head, which carries the class name and forward body, over the tail,
-    which is usually shape constants and get_inputs boilerplate.
-    """
+    """Trim a reference module to what bge-large can read, keeping the head."""
     text = text.strip()
     if len(text) <= MAX_QUERY_CHARS:
         return text

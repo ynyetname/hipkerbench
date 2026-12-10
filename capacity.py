@@ -1,17 +1,7 @@
-"""Exclude tasks that cannot fit on this GPU, whatever kernel the model writes.
+"""Exclude tasks too big for this GPU, whatever kernel the model writes.
 
-KernelBench sized some problems for 80 GB data-center GPUs. On a 15 GB T4 a few
-of them run out of memory during the correctness check itself -- the check holds
-the inputs, the reference output and the candidate output at once -- so even a
-perfect kernel fails. Scoring those as model failures would understate every arm.
-
-The test: run each task's OWN reference code through the exact same evaluation
-path, standing in as a perfect kernel. If that runs out of memory, the task is
-out of reach on this hardware and is excluded. Anything else -- including an
-unexpected error -- keeps the task, so only a proven out-of-memory excludes.
-
-Verdicts are cached per GPU model and per task source, so every arm in a run
-sees the same task list and a second run does not repeat the checks.
+Each task's own reference code is evaluated as a perfect kernel; only a proven
+out-of-memory excludes the task. Verdicts are cached per GPU and task source.
 """
 from __future__ import annotations
 
@@ -59,13 +49,7 @@ def _save_cache(path: Path, cache: dict) -> None:
 
 def check_task(task: Task, *, device: int = 0,
                evaluate: Callable | None = None) -> tuple[str, str]:
-    """(verdict, detail) for one task.
-
-    Exceptions are NOT caught: evaluate_kernel raises only for setup faults
-    (KernelBench missing, etc.), which must stop the run rather than be
-    recorded as a verdict. A crash or hang inside the check comes back as a
-    result, and lands in UNVERIFIED below.
-    """
+    """(verdict, detail) for one task. Setup faults propagate; they are not verdicts."""
     if evaluate is None:
         from kbench import evaluate_kernel as evaluate
     r = evaluate(
@@ -113,8 +97,7 @@ def filter_tasks(
         else:
             verdict, detail = check_task(task, device=device, evaluate=evaluate)
             if verdict != UNVERIFIED:
-                # Only definite answers are cached; a check that failed is
-                # retried next run instead of being trusted forever.
+                # Failed checks are not cached, so they are retried next run.
                 cache[key] = {"verdict": verdict, "detail": detail}
                 _save_cache(cache_path, cache)   # per task: survives a killed session
             note = ""

@@ -1,8 +1,4 @@
-# Shared settings for PARAM Ganga (sourced by setup.sh and job.sbatch).
-#
-# Everything lives in ONE folder, $WS. Nothing is written to your real home
-# folder: the container gets $WS/home as its home, and every cache (pip,
-# Hugging Face, torch, triton) points inside $WS.
+# Shared settings for PARAM Ganga. Everything, caches included, stays inside $WS.
 
 WS="${HK_WS:-/scratch/$USER/hipkerbench}"
 REPO="$WS/repo"                       # this project's code
@@ -14,9 +10,7 @@ LOGS="$WS/logs"
 
 mkdir -p "$FAKE_HOME" "$DATA" "$LOGS" "$WS/cache"
 
-# Singularity 4.0.0 cannot open images here (user namespaces are disabled);
-# 3.4.1 is installed setuid and works. Use it by full path so the module
-# system does not matter, and fall back to modules if the path is missing.
+# Only the setuid Singularity 3.4.1 works here (4.0.0 needs user namespaces).
 find_singularity() {
     local p=/opt/ohpc/pub/libs/singularity/3.4.1/bin/singularity
     if [ -x "$p" ]; then echo "$p"; return 0; fi

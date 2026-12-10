@@ -58,11 +58,7 @@ class GenerationRecord:
  
     @property
     def repair_helped(self) -> bool:
-        """Failed, then succeeded after seeing a compiler error.
- 
-        This is the headline number for the repair arm, and each of these is
-        also a training example for file 11.
-        """
+        """Failed, then succeeded after seeing a compiler error."""
         return (len(self.attempts) > 1
                 and not self.attempts[0].ok
                 and self.attempts[-1].ok)
@@ -81,8 +77,7 @@ class GenerationRecord:
         return cls(**d)
 
 class LanguageModel(Protocol):
-    """A Protocol so the whole loop is testable with a stub -- no 7B download,
-    no GPU. Same reason retrieval.py has an Embedder Protocol."""
+    """A Protocol, so the whole loop is testable with a stub."""
  
     name: str
  
@@ -144,8 +139,7 @@ class HFModel:
         text = self.tokenizer.apply_chat_template(
             messages, tokenize=False, add_generation_prompt=True
         )
-        # No truncation: cutting the end off would remove the part that tells
-        # the model to start answering. An over-long prompt is recorded instead.
+        # No truncation (it would cut the instruction to answer); over-long prompts are recorded.
         inputs = self.tokenizer(text, return_tensors="pt").to(self.model.device)
         n_tokens = inputs["input_ids"].shape[1]
         if n_tokens > MODEL.max_input_tokens:
@@ -202,11 +196,7 @@ def generate_one(
     max_repair_rounds: int | None = None,
     device: int = 0,
 ) -> GenerationRecord:
-    """Generate, compile, verify, and repair one kernel.
- 
-    Repair stops early on an unrepairable failure -- an OOM or a timeout is not
-    the model's fault and retrying one burns generation budget for nothing.
-    """
+    """Generate, compile, verify, and repair one kernel (no repair for OOM/timeouts)."""
     rounds = EVAL.max_repair_rounds if max_repair_rounds is None else max_repair_rounds
  
     retrieved: list[str] = []
@@ -225,10 +215,7 @@ def generate_one(
     )
  
     messages = build_prompt(task.source, spec, retrieved or None)
-    # Seed from task, arm and sample so k samples differ from each other but the
-    # whole run reproduces.
-    # hashlib, not hash(): Python salts hash() per process, so the same sample
-    # would get a different seed in every Kaggle session.
+    # Seed per task/arm/sample with hashlib (hash() is salted per process).
     seed = int(hashlib.sha256(
         f"{task.uid}|{spec.name}|{sample_idx}".encode()).hexdigest()[:8], 16)
  
@@ -255,8 +242,7 @@ def generate_one(
  
         parsed = extract_model_new(response)
         if not parsed.ok:
-            # A response we cannot parse is a compile failure -- the honest
-            # treatment, since nothing runnable was produced.
+            # An unparseable response counts as a compile failure.
             attempt.parse_note = parsed.reason
             attempt.error = f"could not extract ModelNew: {parsed.reason}"
             attempt.error_label = "parse_failure"
@@ -277,8 +263,7 @@ def generate_one(
         attempt.compiled = result.compiled
         attempt.correct = result.correct
         attempt.error = result.error_for_prompt()
-        # .value, not str(): str() of a str-Enum gives "CompileError.SYNTAX" on
-        # Python 3.11+, and report.py looks for the plain "syntax" form.
+        # .value, not str(): report.py expects the plain "syntax" form.
         label = result.compile_error or result.runtime_error
         attempt.error_label = label.value if label is not None else ""
         attempt.attribution = result.attribution
@@ -314,11 +299,7 @@ def run_arm(
     device: int = 0,
     verbose: bool = True,
 ) -> Path:
-    """Run one arm over tasks, appending to a JSONL file. Safe to re-run.
- 
-    Records are appended one line at a time and flushed immediately, so a killed
-    session loses at most the task in flight.
-    """
+    """Run one arm over tasks, appending each record to a JSONL file. Safe to re-run."""
     spec = ARMS[arm] if isinstance(arm, str) else arm
     k = EVAL.k_samples if k_samples is None else k_samples
     out_dir = out_dir or GENERATIONS_DIR
@@ -352,8 +333,7 @@ def run_arm(
             if final is not None and final.attribution == "toolchain_failure":
                 toolchain_streak += 1
                 if toolchain_streak >= TOOLCHAIN_STREAK_LIMIT:
-                    # Do not write it: a broken-setup record would poison the
-                    # results and be skipped as "done" when the run resumes.
+                    # Not written: it would be skipped as done when the run resumes.
                     raise SystemExit(
                         f"\n[{spec.name}] {toolchain_streak} kernels in a row failed "
                         "inside the HIP headers. That is a setup problem (header "
@@ -375,10 +355,7 @@ def run_arm(
     return path
  
 def completed_keys(path: Path) -> set[str]:
-    """Which task/arm/sample triples are already on disk.
- 
-    Tolerates a truncated final line, which is what a killed session leaves.
-    """
+    """Task/arm/sample triples already on disk (tolerates a truncated last line)."""
     if not path.is_file():
         return set()
     keys: set[str] = set()
@@ -407,12 +384,7 @@ def load_records(path: Path) -> list[GenerationRecord]:
     return out
  
 def summarize(records: list[GenerationRecord]) -> str:
-    """Per-level breakdown for one arm.
- 
-    pass@1 is the paper's setting (one greedy sample). pass@k is what k samples
-    buys, and reporting both is extension #8 -- a single sample tells you very
-    little about a high-variance task.
-    """
+    """Per-level pass@1 and pass@k for one arm."""
     by_level: dict[int, list[GenerationRecord]] = {}
     for r in records:
         by_level.setdefault(r.level, []).append(r)
@@ -429,12 +401,7 @@ def summarize(records: list[GenerationRecord]) -> str:
     return "\n".join(lines)
  
 def error_profile(records: list[GenerationRecord]) -> dict[str, int]:
-    """Failure buckets for the final attempt of each record.
- 
-    This is the breakdown that makes the retrieval claim falsifiable: RAG should
-    specifically shrink unknown_hip_api. If correctness improves without that
-    bucket shrinking, the gain came from context length, not documentation.
-    """
+    """Failure buckets for the final attempt of each record."""
     counts: dict[str, int] = {}
     for r in records:
         a = r.final
@@ -443,13 +410,8 @@ def error_profile(records: list[GenerationRecord]) -> dict[str, int]:
         counts[a.error_label or "unknown"] = counts.get(a.error_label or "unknown", 0) + 1
     return dict(sorted(counts.items(), key=lambda kv: -kv[1]))
 
-# --------------------------------------------------------------------------
-# Command line
-# --------------------------------------------------------------------------
 
-# Only the `repair` arm gets compiler feedback. Every other arm runs single-shot,
-# as in the paper -- otherwise `base` would silently include a repair round and
-# stop being the paper's baseline.
+# Only the repair arm gets compiler feedback; the others are single-shot, as in the paper.
 REPAIR_ROUNDS = {"repair": 1}
 SFT_ARMS = {"sft", "rag_sft"}
 
@@ -488,8 +450,7 @@ def main(argv: list[str] | None = None) -> int:
     if unknown:
         raise SystemExit(f"unknown arm(s) {unknown}; choose from {','.join(ARMS)}")
 
-    # One model per process. An adapter run must contain only sft arms, or a
-    # fine-tuned model would write into base.jsonl / rag.jsonl and corrupt them.
+    # An adapter run may only contain sft arms, so it cannot write into base/rag files.
     sft = [a for a in arms if a in SFT_ARMS]
     if sft and not args.adapter:
         raise SystemExit(f"{sft} need --adapter; without it they would rerun the base model.")
@@ -524,8 +485,7 @@ def main(argv: list[str] | None = None) -> int:
         retrieve = make_retrieve_fn(Retriever.load(embedder=BGEEmbedder()))
 
     print(f"loading {MODEL.base_model}" + (f" + {args.adapter}" if args.adapter else "") + "...")
-    # Pin the model to GPU 0 ("auto" would spread it over both T4s) and test
-    # kernels on GPU 1 when there is one, so they never compete for memory.
+    # Model on GPU 0, kernels tested on GPU 1 when there is one.
     model = HFModel(adapter=args.adapter, device_map={"": 0})
     print(f"model on cuda:0, kernels evaluated on cuda:{eval_device}")
 

@@ -1,29 +1,8 @@
-"""Run the whole experiment on your own GPU machine (e.g. a V100 server).
+"""Run the whole experiment on your own GPU machine.
 
-    python run_all.py --check           # pre-flight checks only, changes nothing
-    python run_all.py                   # everything: setup -> report.txt
-    python run_all.py --hours 23.5      # stop cleanly before a job time limit
-
-The same 8 stages as kaggle/full_run.py, without the Kaggle parts:
-
-  1. setup          KernelBench, HIP headers, corpus, retrieval index
-  2. train_gen      kernels for the TRAIN tasks (data for fine-tuning)
-  3. sft_data       turn those into training examples
-  4. train          QLoRA fine-tune -> adapter
-  5. test_gen       base, rag, rand, repair arms on the TEST tasks
-  6. test_gen_sft   sft, rag_sft arms on the TEST tasks, with the adapter
-  7. evaluate       time the passing kernels, compute fast_p
-  8. report         the final tables -> <data>/report.txt
-
-Every stage skips work that is already done, so running the same command again
-resumes where it stopped -- after a crash, a reboot, or a job time limit.
-
-All results stay on one GPU: the data folder remembers which GPU produced it,
-and the run refuses to mix in results from a different one.
-
-Install first (once, in your environment):
-    pip install torch --index-url https://download.pytorch.org/whl/cu126
-    pip install -r requirements.txt
+    python run_all.py --check        # pre-flight checks only
+    python run_all.py                # setup -> report.txt (resumes if re-run)
+    python run_all.py --hours 23.5   # stop cleanly before a job time limit
 """
 from __future__ import annotations
 
@@ -40,16 +19,13 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent
 KB_URL = "https://github.com/ScalingIntelligence/KernelBench.git"
 
-# CUDA 13 dropped GPUs older than Turing (sm_75). A V100 is sm_70, so it needs
-# CUDA 12 for both nvcc and PyTorch.
+# CUDA 13 dropped GPUs older than Turing (sm_75).
 CUDA13_MIN_ARCH = (7, 5)
 
 TRAIN_HOURS = 2.5      # do not start fine-tuning with less time than this left
 
 
-# --------------------------------------------------------------------------
-# Pre-flight checks (pure functions, tested in tests/test_run_all.py)
-# --------------------------------------------------------------------------
+# Pre-flight checks
 
 def nvcc_major() -> int | None:
     """CUDA major version of the nvcc that will compile the kernels."""
@@ -117,9 +93,6 @@ def claim_data_dir(data: Path, gpu: str) -> str | None:
     return None
 
 
-# --------------------------------------------------------------------------
-# Running
-# --------------------------------------------------------------------------
 
 class Stop(Exception):
     """Stop starting new stages this session (time budget), not a failure."""
@@ -179,7 +152,6 @@ def main(argv: list[str] | None = None) -> int:
         if left < min_hours:
             raise Stop()
 
-    # --- pre-flight -----------------------------------------------------------
     print("pre-flight checks")
     try:
         import torch

@@ -134,13 +134,7 @@ def build_repair_prompt(
     failed_source: str,
     error_text: str,
 ) -> list[dict[str, str]]:
-    """Append one repair turn carrying the compiler's diagnostic.
-
-    Keeps the original context so the model still sees the task and any
-    retrieved docs. `error_text` should already be truncated by
-    errors.truncate_for_prompt -- raw nvcc output is mostly template noise and
-    will blow the context budget.
-    """
+    """Append one repair turn carrying the (already truncated) compiler diagnostic."""
     return messages + [
         {"role": "assistant", "content": f"```python\n{failed_source}\n```"},
         {"role": "user", "content":
@@ -163,11 +157,7 @@ class ParseResult:
         return self.code is not None
 
 def extract_model_new(response: str) -> ParseResult:
-    """Pull the ModelNew source out of a model response.
-    Failing to parse is scored as a compilation failure, so this needs to be
-    generous about formatting but strict about correctness -- returning the
-    wrong block would silently evaluate a snippet instead of the real answer.
-    """
+    """Pull the ModelNew source out of a model response."""
     if not response or not response.strip():
         return ParseResult(None, "empty response")
 
@@ -175,8 +165,7 @@ def extract_model_new(response: str) -> ParseResult:
     warnings: list[str] = []
 
     if blocks:
-        # Prefer the last block defining ModelNew: models often show a broken
-        # draft first and the corrected version last.
+        # Prefer the last block defining ModelNew; drafts usually come first.
         with_model = [b for b in blocks if re.search(r"class\s+ModelNew\b", b)]
         if with_model:
             chosen = with_model[-1]
@@ -198,12 +187,7 @@ _CUDA_API = re.compile(r"\bcuda[A-Z]\w*\s*\(")
 _SETS_CXX = re.compile(r"os\.environ\s*\[\s*[\"']CXX[\"']\s*\]")
 
 def prompt_compliance(code: str) -> list[str]:
-    """Check the model followed the structural instructions.
-
-    Not correctness -- these are things that make a kernel fail for reasons
-    unrelated to whether the model understands HIP, and they should be reported
-    separately rather than folded into the correctness rate.
-    """
+    """Structural instruction violations, reported separately from correctness."""
     issues = []
     if _SETS_CXX.search(code):
         issues.append("sets CXX (upstream AMD idiom; breaks the nvcc path)")

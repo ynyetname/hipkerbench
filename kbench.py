@@ -17,21 +17,14 @@ def build_preamble(cflags: list[str] | None = None) -> str:
 PREAMBLE_MARKER = "# --- injected by hipkb.kbench"
 
 def prepare_source(model_source: str, cflags: list[str] | None = None) -> str:
-    """Prepend the flag definition to generated code.
-    Idempotent: calling twice will not stack two preambles, which matters
-    because repair rounds feed a previously-prepared source back through.
-    """
+    """Prepend the flag definition to generated code (idempotent, for repair rounds)."""
     if PREAMBLE_MARKER in model_source:
         return model_source
     return build_preamble(cflags) + "\n" + model_source
 
 
 def strip_preamble(prepared_source: str) -> str:
-    """Remove the preamble again.
-    Needed whenever generated code is shown to the model -- in a repair prompt,
-    or as an SFT training target. Training on our injected boilerplate would
-    teach the model to emit it, and then it would appear twice.
-    """
+    """Remove the preamble before code is shown to the model (repair prompts, SFT targets)."""
     lines = prepared_source.splitlines(keepends=True)
     out, inside = [], False
     for ln in lines:
@@ -47,10 +40,7 @@ def strip_preamble(prepared_source: str) -> str:
 
 @dataclass
 class KernelResult:
-    """Outcome of evaluating one generated kernel.
-    Deliberately richer than KernelBench's own result type, because the whole
-    point of this project is the breakdown rather than the single number.
-    """
+    """Outcome of evaluating one generated kernel."""
     task_uid: str
     arm: str
     sample_idx: int = 0
@@ -73,10 +63,7 @@ class KernelResult:
 
     @property
     def speedup(self) -> float | None:
-        """Baseline over ours. Above 1.0 means we are faster.
-        None when timing is untrusted, so a laptop number can never silently
-        reach a fast_p table.
-        """
+        """Baseline over ours (>1 is faster); None when timing is untrusted."""
         if not (self.timing_trusted and self.runtime_ms and self.baseline_ms):
             return None
         if self.runtime_ms <= 0:
@@ -85,12 +72,7 @@ class KernelResult:
 
     @property
     def attribution(self) -> str:
-        """Why did this fail? 'correct', 'platform_artifact', or 'model_error'.
-        A wrong answer from a kernel that hardcodes a 64-wide wavefront is our
-        hardware's fault, not the model's. Folding those into the correctness
-        rate would understate every retrieval arm, because the RAG corpus is AMD
-        documentation and AMD documentation teaches wave-64.
-        """
+        """Why it failed. Wave-64 assumptions (from AMD docs) count as platform_artifact."""
         if self.correct:
             return "correct"
         if not self.compiled:
@@ -120,16 +102,13 @@ def verify_upstream_assumptions(kernelbench_root=None) -> list[str]:
         return [f"Cannot find {eval_py}. Is KERNELBENCH_ROOT correct?"]
 
     src = eval_py.read_text()
-    # 1. The guard we are routing around still exists and still keys off the
-    #    "hip" label rather than inspecting the code. If upstream starts
-    #    sniffing for hip* API calls under backend="cuda", our approach dies.
+    # The HIP vendor guard must still key off the backend label, not the code.
     if not re.search(r'backend_lower\s*==\s*["\']hip["\'].*vendor\s*!=\s*["\']amd["\']', src, re.S):
         problems.append(
             "The HIP/AMD vendor guard in eval.py has changed shape. Re-read it "
             "before trusting backend='cuda' as the HIP-on-NVIDIA route."
         )
-    # 2. cuda must not be routed down the tempfile path -- our generated code
-    #    calls load_inline itself and expects the plain exec path.
+    # cuda must use the plain exec path; generated code calls load_inline itself.
     m = re.search(r"uses_tempfile\s*=\s*backend\.lower\(\)\s*in\s*(\[[^\]]*\])", src)
     if not m:
         problems.append("Could not find the uses_tempfile assignment in eval.py.")
@@ -138,8 +117,7 @@ def verify_upstream_assumptions(kernelbench_root=None) -> list[str]:
             "eval.py now routes the cuda backend through the tempfile loader. "
             "Generated kernels will not load the way this adapter expects."
         )
-    # 3. The exec namespace must still be a plain dict that generated code runs
-    #    inside, or the preamble will not be visible to it.
+    # Generated code must run in a context dict, or the preamble is not in scope.
     if "exec(model_custom_src, context)" not in src:
         problems.append(
             "load_custom_model no longer execs generated code into a context "
@@ -154,7 +132,6 @@ def kernelbench_importable() -> bool:
     except ImportError:
         return False
 
-# Evaluation
 def _recover_compile_error(prepared_source: str, build_dir: str) -> str | None:
     """Compile the kernel again and return the error text, or None if it builds."""
     from kernelbench.eval import load_custom_model
@@ -177,12 +154,7 @@ def _evaluate_kernel_inprocess(
     device: int = 0,
     measure_time: bool | None = None,
 ) -> KernelResult:
-    """Compile, verify, and optionally time one generated kernel.
-    'measure_time' defaults to whether this machine's timings are trusted. On
-    the laptop that means compile-and-verify only, which is both faster and
-    honest -- there is no point timing on hardware whose numbers we will refuse
-    to report.
-    """
+    """Compile, verify, and time (only where timing is trusted) one generated kernel."""
     from prompts import prompt_compliance
 
     profile = profile or detect_profile()
@@ -194,8 +166,6 @@ def _evaluate_kernel_inprocess(
         sample_idx=sample_idx, repair_round=repair_round,
     )
 
-    # Static checks first. These need no GPU and cost nothing, and their output
-    # is what lets us attribute a later failure correctly.
     clean_source = strip_preamble(model_source)
     result.lint = lint_kernel(clean_source)
     result.compliance_issues = prompt_compliance(clean_source)
@@ -205,9 +175,7 @@ def _evaluate_kernel_inprocess(
     try:
         from kernelbench.eval import eval_kernel_against_ref
     except ImportError as e:
-        # Do NOT record this as a compile failure. If KernelBench is missing,
-        # every kernel would silently score as broken and the run would look
-        # like the model failed. Stop the run instead.
+        # Stop the run: scoring every kernel as broken would blame the model.
         raise RuntimeError(
             f"KernelBench is not importable ({e}). Put KernelBench/src on "
             "PYTHONPATH and install its deps (litellm, python-dotenv, openai)."
@@ -218,8 +186,7 @@ def _evaluate_kernel_inprocess(
         kb = eval_kernel_against_ref(
             original_model_src=reference_source,
             custom_model_src=prepared,
-            # See the module docstring: on NVIDIA, HIP compiles as CUDA.
-            backend="cuda",
+            backend="cuda",  # on NVIDIA, HIP compiles as CUDA
             measure_performance=measure_time,
             num_correct_trials=EVAL.n_correctness_trials,
             num_perf_trials=EVAL.n_timing_trials if measure_time else 0,
@@ -234,14 +201,10 @@ def _evaluate_kernel_inprocess(
         return result
 
     if kb is None:
-        # KernelBench returns None, discarding the error, when the compile
-        # message contains "lock" or "No such file or directory". That is meant
-        # for lock-file contention -- but "lock" also matches "block", "blockDim",
-        # "blockIdx", so most real CUDA compile errors end up here. Compile once
-        # more ourselves to recover the actual message.
+        # KernelBench returns None for errors containing "lock", which also
+        # matches "block"/"blockIdx". Recompile to recover the real message.
         err = _recover_compile_error(prepared, build_dir)
         if err is None:
-            # It compiled this time, so it really was contention.
             result.raw_error = "KernelBench returned None (build lock contention); retry"
             result.metadata["retryable"] = True
             return result
@@ -256,8 +219,7 @@ def _evaluate_kernel_inprocess(
 def _absorb(
     result: KernelResult, kb: Any, measure_time: bool, profile: Profile
 ) -> KernelResult:
-    """Fold a KernelBench result object into ours. Split out to be testable
-    without a GPU, using a stub."""
+    """Fold a KernelBench result object into ours."""
     result.compiled = bool(getattr(kb, "compiled", False))
     result.correct = bool(getattr(kb, "correctness", False))
     meta = dict(getattr(kb, "metadata", {}) or {})
@@ -270,9 +232,7 @@ def _absorb(
     elif not result.correct:
         err = str(meta.get("runtime_error", "")) or str(meta.get("correctness_issue", ""))
         result.raw_error = err
-        # A kernel that ran to completion but produced wrong numbers reports no
-        # exception at all -- that is the numeric-mismatch bucket, and it is
-        # where wavefront-width bugs land.
+        # No error text means it ran but produced wrong numbers.
         result.runtime_error = classify_runtime(err, values_differed=not err)
 
     if measure_time:
@@ -284,27 +244,14 @@ def _absorb(
     return result
 
 
-# --------------------------------------------------------------------------
-# Process isolation
-#
-# A generated kernel that reads or writes out of bounds triggers "illegal memory
-# access". That error is sticky: it poisons the whole CUDA context of the
-# process, and every later CUDA call fails -- including the language model's.
-# The first Kaggle run died exactly this way: kernel 2 crashed the context, then
-# torch.manual_seed() in the model crashed, and the run ended.
-#
-# So every kernel is compiled and run in a fresh child process with its own CUDA
-# context. A bad kernel can only kill its own child. This is also what makes a
-# hanging kernel (an infinite loop on the GPU) survivable: the child is killed
-# after a timeout instead of freezing a 12-hour session.
-# --------------------------------------------------------------------------
+# Each kernel runs in its own process: an illegal memory access poisons the
+# whole CUDA context, and a hung kernel can be killed after a timeout.
 
 def _isolated_child(conn, kwargs: dict, worker=None) -> None:
     try:
         conn.send(("ok", (worker or _evaluate_kernel_inprocess)(**kwargs)))
     except Exception as e:  # noqa: BLE001
-        # Infrastructure faults (KernelBench missing, etc.) must stop the run,
-        # not be scored. Ship them back to the parent to re-raise.
+        # Infrastructure faults are re-raised in the parent, not scored.
         conn.send(("fatal", f"{type(e).__name__}: {e}"))
     finally:
         conn.close()
@@ -312,12 +259,7 @@ def _isolated_child(conn, kwargs: dict, worker=None) -> None:
 
 def _failed_result(kwargs: dict, *, runtime_error: RuntimeError_, message: str,
                    note: str) -> KernelResult:
-    """Result for a kernel whose child process hung or died without reporting.
-
-    Both happen while the kernel is running, after compilation succeeded --
-    KernelBench reports compile failures normally -- so compiled=True and the
-    failure is a runtime one, attributed to the model.
-    """
+    """Result for a kernel whose process hung or crashed (a runtime failure)."""
     from prompts import prompt_compliance
     clean = strip_preamble(kwargs["model_source"])
     r = KernelResult(task_uid=kwargs["task_uid"], arm=kwargs["arm"],
@@ -346,11 +288,7 @@ def evaluate_kernel(
     timeout_s: float | None = None,
     _worker=None,
 ) -> KernelResult:
-    """Compile, verify, and optionally time one kernel -- in its own process.
-
-    `isolate=False` runs in this process; only for debugging, since one bad
-    kernel then takes down whatever else is using the GPU.
-    """
+    """Evaluate one kernel in its own process (isolate=False is for debugging only)."""
     kwargs = dict(task_uid=task_uid, arm=arm, reference_source=reference_source,
                   model_source=model_source, sample_idx=sample_idx,
                   repair_round=repair_round, profile=profile, device=device,
@@ -363,8 +301,7 @@ def evaluate_kernel(
     if timeout_s is None:
         timeout_s = EVAL.compile_timeout_s + EVAL.run_timeout_s
 
-    # "spawn", not "fork": a forked child inherits the parent's CUDA state,
-    # which CUDA does not support.
+    # spawn, not fork: CUDA state cannot be inherited.
     ctx = mp.get_context("spawn")
     parent_conn, child_conn = ctx.Pipe(duplex=False)
     proc = ctx.Process(target=_isolated_child, args=(child_conn, kwargs, _worker),

@@ -31,8 +31,7 @@ _COMPILE_PATTERNS: list[tuple[CompileError, re.Pattern]] = [
         r"identifier\s+[\"']hip\w+[\"']\s+is undefined|"
         r"[\"']hip\w+[\"']\s+was not declared|"
         r"use of undeclared identifier\s+[\"']hip\w+[\"']", re.I)),
-    # Patterns below are taken from real nvcc output (the third Kaggle run),
-    # not from guesses -- the guessed versions filed 4 of 5 real errors as unknown.
+    # Patterns are taken from real nvcc output, not guesses.
     (CompileError.UNDEFINED_IDENTIFIER, re.compile(
         r"identifier\s+[\"'][A-Za-z_]\w*[\"']\s+is undefined|"
         r"use of undeclared identifier|was not declared in this scope", re.I)),
@@ -90,12 +89,7 @@ _DIAG = re.compile(r"^(?P<path>.+?)(?:\(\d+\)|:\d+:\d+):\s*(?:fatal\s+)?error", 
 
 
 def is_toolchain_error(stderr: str) -> bool:
-    """True when the compile errors come from inside the HIP headers themselves.
-
-    The model's code lives in cuda.cu / main.cpp. If the errors point into
-    .../include/hip/..., the headers do not match the installed CUDA -- every
-    kernel fails identically, and it says nothing about the model.
-    """
+    """True when errors point into the HIP headers (a header/CUDA mismatch, not the model)."""
     for m in _DIAG.finditer(stderr or ""):
         path = m.group("path").replace("\\", "/")
         if "/include/hip/" in path or "/hip/nvidia_detail/" in path or "/hip/amd_detail/" in path:
@@ -115,13 +109,7 @@ def classify_compile(stderr: str) -> CompileError:
     return CompileError.UNKNOWN
 
 def classify_runtime(stderr: str, *, values_differed: bool = False) -> RuntimeError_:
-    """Bucket a runtime failure.
-
-    values_differed=True means the kernel ran to completion but produced numbers
-    outside tolerance. That is the most interesting bucket -- it is the model
-    understanding HIP syntax but not the maths, and it is where wavefront-width
-    bugs land.
-    """
+    """Bucket a runtime failure. values_differed=True: ran but numbers out of tolerance."""
     for label, pattern in _RUNTIME_PATTERNS:
         if pattern.search(stderr or ""):
             return label
@@ -152,10 +140,7 @@ def is_repairable(label: CompileError | RuntimeError_) -> bool:
     return label in REPAIRABLE_COMPILE or label in REPAIRABLE_RUNTIME
 
 def truncate_for_prompt(stderr: str, max_lines: int = 25) -> str:
-    """Compiler output is enormous and mostly template noise.
-    Keep the lines that actually carry the diagnostic so the repair prompt stays
-    inside the context budget.
-    """
+    """Keep only the diagnostic lines of compiler output, to fit the repair prompt."""
     lines = [ln for ln in (stderr or "").splitlines() if ln.strip()]
     signal = [ln for ln in lines if re.search(r"\berror\b|\bfatal\b", ln, re.I)]
     chosen = signal if signal else lines

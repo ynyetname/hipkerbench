@@ -1,14 +1,6 @@
 #!/bin/bash
-# The experiment as a SLURM job on PARAM Ganga (2x V100 on one GPU node).
-#
-# Quick test first (~10 min):
-#   sbatch --export=ALL,HK_MODE=check -t 00:30:00 /scratch/$USER/hipkerbench/repo/cluster/job.sbatch
-# Then the real run:
-#   sbatch /scratch/$USER/hipkerbench/repo/cluster/job.sbatch
-#
-# The real run stops cleanly before the 24 h limit and, if run_all.py is not
-# finished, submits itself again (up to 6 rounds); finished work is kept.
-# Watch it:  squeue -u $USER      tail -f /scratch/$USER/hipkerbench/logs/job-*.out
+# SLURM job for PARAM Ganga (2x V100). Test: sbatch --export=ALL,HK_MODE=check -t 00:30:00 job.sbatch
+# Real run: sbatch job.sbatch -- resubmits itself before the 24 h limit until done.
 #SBATCH -J hipkb
 #SBATCH -A iitr
 #SBATCH -p gpu
