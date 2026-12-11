@@ -170,9 +170,9 @@ class ModelConfig:
     "gate_proj", "up_proj", "down_proj",
 )
     learning_rate: float = 2e-4
-    num_epochs: int = 1
+    num_epochs: int = 3
     per_device_batch_size: int = 1
-    grad_accum_steps: int = 16
+    grad_accum_steps: int = 4
     max_seq_length: int = 2048
     gradient_checkpointing: bool = True
     

@@ -7,7 +7,7 @@ add this notebook's output as an input and run again; it resumes where it stoppe
 REPO_URL = "https://github.com/ynyetname/hipkerbench.git"
 LEVELS = "1"
 K = 3                     # samples per task, train split
-K_TEST = 1                # samples per task, test split
+K_TEST = 3                # samples per task, test split
 TIME_BUDGET_HOURS = 11.0  # Kaggle kills sessions at 12 h
 KB_COMMIT = "423217d9fda91e0c2d67e4a43bf62f96f6d104f1"
 

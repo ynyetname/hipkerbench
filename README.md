@@ -170,7 +170,7 @@ python -m pytest tests/ -q    # about 220 tests, under a minute
 |---|---|
 | Model | Qwen2.5-Coder-7B-Instruct, temperature 0.7, up to 1,536 new tokens |
 | Retrieval | BAAI/bge-large-en-v1.5; 7 reference chunks + 3 example chunks |
-| Fine-tuning | QLoRA, r 16, alpha 32, lr 2e-4, 1 epoch, max length 2,048 |
+| Fine-tuning | QLoRA, r 16, alpha 32, lr 2e-4, 3 epochs, gradient accumulation 4, max length 2,048 (run 4 used 1 epoch and accumulation 16) |
 | Correctness | 5 random inputs, atol and rtol 1e-2 |
 | Timing | 100 runs with CUDA events; fast_p at 0, 0.5, 0.8, 1, 1.5, 2× |
 
