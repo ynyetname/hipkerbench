@@ -1,0 +1,62 @@
+========================================================================
+RESULTS — level 1
+========================================================================
+
+## 1. fast_p by arm
+
+arm           p=0.0    p=0.5    p=0.8    p=1.0    p=1.5    p=2.0
+----------------------------------------------------------------
+base          4.2%     4.2%     4.2%     0.0%     0.0%     0.0% 
+rand          4.2%     0.0%     0.0%     0.0%     0.0%     0.0% 
+rag           4.2%     4.2%     4.2%     4.2%     0.0%     0.0% 
+sft          12.5%     8.3%     8.3%     8.3%     0.0%     0.0% 
+rag_sft       8.3%     8.3%     8.3%     8.3%     0.0%     0.0% 
+repair        4.2%     4.2%     4.2%     4.2%     0.0%     0.0% 
+
+p=0 is the correctness rate. metric: pass@1
+
+## 2. Retrieval vs random context
+
+arm         correctness   vs base
+---------------------------------
+base              4.2%          
+rand              4.2%     +0.0%
+rag               4.2%     +0.0%
+
+relevant minus random: +0.0%
+READ THIS: random context performs like relevant context. The gain over baseline is explained by having more context at all, not by retrieval. The paper's central claim does not survive this control.
+
+## 3. Error profile
+
+label                           base      rand       rag       sft   rag_sft    repair
+--------------------------------------------------------------------------------------
+unknown                       75.0%     83.3%     75.0%     70.8%     75.0%     75.0% 
+undefined_identifier          16.7%      4.2%     16.7%     12.5%      4.2%      8.3% 
+torch_binding                  4.2%      4.2%      0.0%      0.0%      8.3%      4.2% 
+out_of_memory                  0.0%      0.0%      0.0%      0.0%      4.2%      4.2% 
+shape_mismatch                 0.0%      0.0%      0.0%      4.2%      0.0%      4.2% 
+resource_limit                 0.0%      0.0%      4.2%      0.0%      0.0%      0.0% 
+parse_failure                  0.0%      4.2%      0.0%      0.0%      0.0%      0.0% 
+
+
+## 4. Failure attribution
+
+outcome                   base      rand       rag       sft   rag_sft    repair
+--------------------------------------------------------------------------------
+correct                  4.2%      4.2%      4.2%     12.5%      8.3%      4.2% 
+compile_failure         66.7%     62.5%     70.8%     41.7%     58.3%     41.7% 
+platform_artifact        0.0%      0.0%      0.0%      0.0%      0.0%      0.0% 
+model_error             29.2%     33.3%     25.0%     45.8%     33.3%     54.2% 
+generation_failure       0.0%      0.0%      0.0%      0.0%      0.0%      0.0% 
+
+platform_artifact = wrong answers traced to wave-64 assumptions inherited from AMD docs.
+These are our hardware, not the model. Counting them as model errors would penalise the retrieval arms specifically.
+Highest share: base at 0% of its wrong answers.
+
+## 5. Repair effectiveness
+
+arm            n  round 0  retried  fixed   yield
+-------------------------------------------------
+repair        24        1        7      0      0%
+
+yield = share of retried kernels that a single compiler error fixed.
