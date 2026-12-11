@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="428" height="292" viewBox="-14 -10 428 292" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+  <title id="t">Correct tasks per arm, out of 24 test tasks</title>
+  <desc id="d">base 1, rand 1, rag 1, sft 3, rag_sft 2, repair 1. One sample per task.</desc>
+  <style>
+    .title { fill: #191919; font-size: 14px; font-weight: 600; }
+    .sub, .tick, .note { fill: #666666; font-size: 11px; }
+    .arm { fill: #191919; font-size: 12px; }
+    .val { fill: #191919; font-size: 12px; }
+    .grid { stroke: #e3e3e3; stroke-width: 1; }
+    .base { stroke: #b0b0b0; stroke-width: 1; }
+    .bar { fill: #257de0; }
+  </style>
+  <rect x="-14" y="-10" width="428" height="292" rx="8" fill="#ffffff"/>
+
+  <text class="title" x="0" y="20">Correct tasks per arm</text>
+  <text class="sub" x="0" y="38">Level 1 test split, 24 tasks, one sample each (run 4, Kaggle T4)</text>
+
+  <!-- grid at 0..4 tasks; 67.5 px per task -->
+  <line class="grid" x1="157.5" y1="60" x2="157.5" y2="228"/>
+  <line class="grid" x1="225" y1="60" x2="225" y2="228"/>
+  <line class="grid" x1="292.5" y1="60" x2="292.5" y2="228"/>
+  <line class="grid" x1="360" y1="60" x2="360" y2="228"/>
+
+  <text class="arm" x="80" y="78" text-anchor="end">base</text>
+  <path class="bar" d="M90,66 H153.5 Q157.5,66 157.5,70 V78 Q157.5,82 153.5,82 H90 Z"/>
+  <text class="val" x="163.5" y="78">1</text>
+
+  <text class="arm" x="80" y="106" text-anchor="end">rand</text>
+  <path class="bar" d="M90,94 H153.5 Q157.5,94 157.5,98 V106 Q157.5,110 153.5,110 H90 Z"/>
+  <text class="val" x="163.5" y="106">1</text>
+
+  <text class="arm" x="80" y="134" text-anchor="end">rag</text>
+  <path class="bar" d="M90,122 H153.5 Q157.5,122 157.5,126 V134 Q157.5,138 153.5,138 H90 Z"/>
+  <text class="val" x="163.5" y="134">1</text>
+
+  <text class="arm" x="80" y="162" text-anchor="end">sft</text>
+  <path class="bar" d="M90,150 H288.5 Q292.5,150 292.5,154 V162 Q292.5,166 288.5,166 H90 Z"/>
+  <text class="val" x="298.5" y="162">3</text>
+
+  <text class="arm" x="80" y="190" text-anchor="end">rag_sft</text>
+  <path class="bar" d="M90,178 H221 Q225,178 225,182 V190 Q225,194 221,194 H90 Z"/>
+  <text class="val" x="231" y="190">2</text>
+
+  <text class="arm" x="80" y="218" text-anchor="end">repair</text>
+  <path class="bar" d="M90,206 H153.5 Q157.5,206 157.5,210 V218 Q157.5,222 153.5,222 H90 Z"/>
+  <text class="val" x="163.5" y="218">1</text>
+
+  <line class="base" x1="90" y1="60" x2="90" y2="228"/>
+  <text class="tick" x="90" y="242" text-anchor="middle">0</text>
+  <text class="tick" x="157.5" y="242" text-anchor="middle">1</text>
+  <text class="tick" x="225" y="242" text-anchor="middle">2</text>
+  <text class="tick" x="292.5" y="242" text-anchor="middle">3</text>
+  <text class="tick" x="360" y="242" text-anchor="middle">4</text>
+
+  <text class="note" x="0" y="264">One task = 4.2%. Gaps of one or two tasks are within noise.</text>
+</svg>
