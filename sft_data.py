@@ -211,7 +211,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--levels", default="1,2,3")
     ap.add_argument("--no-direct", action="store_true",
-                    help="repair trajectories only (extension #4 in isolation)")
+                    help="repair trajectories only (broken kernel + error -> fixed kernel)")
     ap.add_argument("--no-repair", action="store_true",
                     help="finished kernels only (reproduces the paper)")
     ap.add_argument("--max-per-task", type=int, default=2)

@@ -256,7 +256,7 @@ def generate_one(
             task_uid=task.uid, arm=spec.name,
             reference_source=task.source, model_source=parsed.code,
             sample_idx=sample_idx, repair_round=rnd,
-            measure_time=False,          # timing is file 10's job
+            measure_time=False,          # timing is done later, in evaluate.py
             device=device,
         )
  

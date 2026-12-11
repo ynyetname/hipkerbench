@@ -196,7 +196,6 @@ report.py      the final tables
 run_all.py     every stage, on your own GPU machine
 
 kaggle/        full_run.py: the whole experiment in one Kaggle cell
-cluster/       Slurm scripts for a V100 cluster
 scripts/       HIP header setup and a smoke test
 tests/         tests that run without a GPU
 results/       run 4 report and chart

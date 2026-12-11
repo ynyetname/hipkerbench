@@ -2,10 +2,10 @@
 numpy>=1.24
 pytest>=7.4
 
-# Retrieval (file 8). Pulls torch as a dependency.
+# Retrieval (retrieval.py). Pulls torch as a dependency.
 sentence-transformers>=3.0
 
-# Generation and training (files 9, 12). GPU only.
+# Generation and training (generate.py, train_sft.py). GPU only.
 transformers>=4.44
 accelerate>=0.33
 bitsandbytes>=0.43        # 4-bit quantisation; no Windows wheels before 0.43

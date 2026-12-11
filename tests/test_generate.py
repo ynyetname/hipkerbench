@@ -258,7 +258,7 @@ def test_missing_generations_file_gives_an_actionable_error(tmp_path):
         G.load_records(tmp_path / "nope.jsonl")
 
 def test_every_attempt_is_kept_not_just_the_last(monkeypatch):
-    """Extension #4 trains on (broken + error) -> fixed. The intermediate
+    """Repair trajectories train on (broken + error) -> fixed. The intermediate
     attempts ARE the training data; the paper discarded them."""
     _script(monkeypatch, [
         _result(False, False, err='error: identifier "hipX" is undefined',

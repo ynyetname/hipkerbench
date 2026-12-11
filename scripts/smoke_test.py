@@ -1,3 +1,11 @@
+"""Check that a HIP kernel compiles and runs on this NVIDIA GPU.
+
+Checks nvcc (and cl.exe on Windows), the HIP headers and the GPU, then builds
+a small add+ReLU kernel and compares it with PyTorch. Run it once on a new
+machine, after scripts/setup_hip.py:
+
+    python scripts/smoke_test.py
+"""
 from __future__ import annotations
 import os
 import shutil
@@ -107,7 +115,7 @@ torch::Tensor add_relu_hip(torch::Tensor a, torch::Tensor b) {
     warp = torch.cuda.get_device_properties(0).warp_size
     print("\nPASS - HIP kernel compiled and ran correctly.")
     print(f"  warp size here: {warp}  (AMD wavefronts are 64)")
-    print("\nPhase 0 done. Toolchain works.")
+    print("\nToolchain works.")
     return 0
 
 
