@@ -3,7 +3,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 from config import BUILD_DIR, EVAL, HIP_CFLAGS, KERNELBENCH_ROOT, Profile, detect_profile
-from errors import (CompileError, RuntimeError_, classify_compile, classify_runtime, truncate_for_prompt,)
+from errors import (CompileError, RuntimeError_, classify_compile, classify_failure,
+                    classify_runtime, truncate_for_prompt,)
 from lint import LintReport, lint_kernel
 
 def build_preamble(cflags: list[str] | None = None) -> str:
@@ -195,9 +196,7 @@ def _evaluate_kernel_inprocess(
         )
     except Exception as e:  # noqa: BLE001 -- a bad kernel can raise anything
         result.raw_error = str(e)
-        result.compile_error = classify_compile(str(e))
-        if result.compile_error is CompileError.UNKNOWN:
-            result.runtime_error = classify_runtime(str(e))
+        _set_failure(result, str(e))
         return result
 
     if kb is None:
@@ -216,6 +215,21 @@ def _evaluate_kernel_inprocess(
     return _absorb(result, kb, measure_time, profile)
 
 
+def _set_failure(result: KernelResult, err: str) -> None:
+    """Label a failure that KernelBench (or an exception) did not mark as compiled.
+
+    A recognised run-time error means the kernel built and then failed, so it
+    counts as compiled: otherwise an illegal memory access is scored as a
+    compile failure.
+    """
+    compiled, label = classify_failure(err)
+    result.compiled = compiled
+    if compiled:
+        result.compile_error, result.runtime_error = None, label
+    else:
+        result.compile_error = label
+
+
 def _absorb(
     result: KernelResult, kb: Any, measure_time: bool, profile: Profile
 ) -> KernelResult:
@@ -228,7 +242,7 @@ def _absorb(
     if not result.compiled:
         err = str(meta.get("compilation_error", "")) or str(meta.get("compilation_error_name", ""))
         result.raw_error = err
-        result.compile_error = classify_compile(err)
+        _set_failure(result, err)
     elif not result.correct:
         err = str(meta.get("runtime_error", "")) or str(meta.get("correctness_issue", ""))
         result.raw_error = err

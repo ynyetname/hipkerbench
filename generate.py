@@ -264,7 +264,10 @@ def generate_one(
         attempt.correct = result.correct
         attempt.error = result.error_for_prompt()
         # .value, not str(): report.py expects the plain "syntax" form.
-        label = result.compile_error or result.runtime_error
+        # Prefer a specific label: an "unknown" compile label must not hide a known runtime one.
+        labels = [l for l in (result.compile_error, result.runtime_error) if l is not None]
+        known = [l for l in labels if l.value != "unknown"]
+        label = (known or labels or [None])[0]
         attempt.error_label = label.value if label is not None else ""
         attempt.attribution = result.attribution
         attempt.compliance = result.compliance_issues

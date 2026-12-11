@@ -2,10 +2,12 @@
 from __future__ import annotations
 import argparse
 import json
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
+from errors import CompileError, classify_compile, classify_failure, classify_runtime
 from config import EVAL, GENERATIONS_DIR, RESULTS_DIR, detect_profile
 from evaluate import TimedResult, fast_p, load_results
 from generate import GenerationRecord, load_records
@@ -48,6 +50,57 @@ def table_fast_p(results_by_arm: dict[str, list[TimedResult]],
     lines.append(f"p=0 is the correctness rate. metric: {label}")
     return "\n".join(lines)
 
+# A compiler diagnostic in a run log, tied to its build dir: .../build/<task>/<arm>/s<i>r<j>/...
+_LOG_DIAG = re.compile(
+    r"/build/(?P<task>[^/\s]+)/(?P<arm>[^/\s]+)/s(?P<s>\d+)r(?P<r>\d+)/\S*?"
+    r"(?:\(\d+\)|:\d+:\d+):\s*(?:fatal\s+)?error\b.*")
+
+
+def build_errors_from_log(path: Path) -> dict[tuple[str, str, int, int], list[str]]:
+    """Compiler error lines per (task, arm, sample, round), read from a run log."""
+    out: dict[tuple[str, str, int, int], list[str]] = defaultdict(list)
+    with Path(path).open(encoding="utf-8", errors="replace") as f:
+        for line in f:
+            m = _LOG_DIAG.search(line)
+            if m:
+                key = (m["task"], m["arm"], int(m["s"]), int(m["r"]))
+                if m.group(0) not in out[key]:
+                    out[key].append(m.group(0))
+    return dict(out)
+
+
+_KEEP_ATTRIBUTION = {"correct", "generation_failure", "platform_artifact", "toolchain_failure"}
+
+
+def relabel(rec: GenerationRecord, attempt, build_errors=None) -> tuple[str, str]:
+    """(error label, attribution) for an attempt, re-derived from its stored error text.
+
+    Older runs stored any exception as a compile failure and let an "unknown"
+    compile label hide a known runtime one; this fixes both without a rerun.
+    build_errors (from build_errors_from_log) recovers compiler messages that
+    KernelBench replaced with "cannot open shared object file".
+    """
+    if attempt.correct:
+        return "ok", "correct"
+    if attempt.attribution in _KEEP_ATTRIBUTION or attempt.error_label == "parse_failure":
+        return attempt.error_label or "unknown", attempt.attribution
+    text = attempt.error or ""
+    if attempt.compiled:
+        compiled, label = True, classify_runtime(text, values_differed=not text.strip())
+    else:
+        compiled, label = classify_failure(text)
+    if label is CompileError.OUTPUT_LOST and build_errors:
+        lines = build_errors.get((rec.task_uid, rec.arm, rec.sample_idx, attempt.round))
+        if lines:
+            label = classify_compile("\n".join(lines))
+    name = label.value
+    if name == "unknown" and attempt.error_label not in ("", "unknown"):
+        name = attempt.error_label
+    if compiled:
+        return name, "model_error"
+    return name, "toolchain_failure" if label is CompileError.TOOLCHAIN else "compile_failure"
+
+
 def table_retrieval_control(results_by_arm: dict[str, list[TimedResult]],
                             level: int | None = None) -> str:
     need = {"base", "rag", "rand"}
@@ -60,6 +113,8 @@ def table_retrieval_control(results_by_arm: dict[str, list[TimedResult]],
         return rows[0].pass_at_1 if rows else 0.0
 
     base, rag, rand = correctness("base"), correctness("rag"), correctness("rand")
+    rows = fast_p(results_by_arm["base"], thresholds=(0.0,), level=level)
+    n = rows[0].n_tasks if rows else 0
 
     lines = [
         f"{'arm':<10}{'correctness':>13}{'vs base':>10}",
@@ -72,7 +127,15 @@ def table_retrieval_control(results_by_arm: dict[str, list[TimedResult]],
 
     gap = rag - rand
     lines.append(f"relevant minus random: {gap:+.1%}")
-    if abs(gap) < 0.05:
+    if n:
+        lines.append(f"({n} tasks, so one task is {1 / n:.1%}: a gap of one or two "
+                     "tasks is within noise.)")
+    if abs(gap) < 0.05 and max(rag, rand) - base < 0.05:
+        lines.append(
+            "Neither relevant nor random context beat the baseline: retrieval gave "
+            "no measurable gain on these tasks."
+        )
+    elif abs(gap) < 0.05:
         lines.append(
             "READ THIS: random context performs like relevant context. The gain "
             "over baseline is explained by having more context at all, not by "
@@ -85,7 +148,7 @@ def table_retrieval_control(results_by_arm: dict[str, list[TimedResult]],
     return "\n".join(lines)
 
 def error_profile(gen_dir: Path | None = None,
-                  level: int | None = None) -> dict[str, Counter]:
+                  level: int | None = None, build_errors=None) -> dict[str, Counter]:
     gen_dir = gen_dir or GENERATIONS_DIR
     out: dict[str, Counter] = {}
     for path in sorted(gen_dir.glob("*.jsonl")):
@@ -96,7 +159,7 @@ def error_profile(gen_dir: Path | None = None,
             final = rec.attempts[-1] if rec.attempts else None
             if final is None:
                 continue
-            counts[final.error_label or ("ok" if final.correct else "unknown")] += 1
+            counts[relabel(rec, final, build_errors)[0]] += 1
         if counts:
             out[path.stem] = counts
     return out
@@ -107,7 +170,7 @@ def table_error_profile(profiles: dict[str, Counter]) -> str:
 
     arms = _order(profiles)
     labels = sorted({lbl for c in profiles.values() for lbl in c}
-                    - {"ok"}, key=lambda l: -sum(c[l] for c in profiles.values()))[:8]
+                    - {"ok"}, key=lambda l: -sum(c[l] for c in profiles.values()))
 
     head = f"{'label':<26}" + "".join(f"{a:>10}" for a in arms)
     lines = [head, "-" * len(head)]
@@ -133,7 +196,7 @@ def table_error_profile(profiles: dict[str, Counter]) -> str:
     return "\n".join(lines)
 
 def attribution_profile(gen_dir: Path | None = None,
-                        level: int | None = None) -> dict[str, Counter]:
+                        level: int | None = None, build_errors=None) -> dict[str, Counter]:
     gen_dir = gen_dir or GENERATIONS_DIR
     out: dict[str, Counter] = {}
     for path in sorted(gen_dir.glob("*.jsonl")):
@@ -143,7 +206,7 @@ def attribution_profile(gen_dir: Path | None = None,
                 continue
             final = rec.attempts[-1] if rec.attempts else None
             if final:
-                counts[final.attribution or "unknown"] += 1
+                counts[relabel(rec, final, build_errors)[1] or "unknown"] += 1
         if counts:
             out[path.stem] = counts
     return out
@@ -175,7 +238,10 @@ def table_attribution(profiles: dict[str, Counter]) -> str:
     if any(wrong.values()):
         worst = max(arms, key=lambda a: profiles[a]["platform_artifact"] / (wrong[a] or 1))
         share = profiles[worst]["platform_artifact"] / (wrong[worst] or 1)
-        lines.append(f"Highest share: {worst} at {share:.0%} of its wrong answers.")
+        if share > 0:
+            lines.append(f"Highest share: {worst} at {share:.0%} of its wrong answers.")
+        else:
+            lines.append("No wrong answer in any arm was traced to wave-64 assumptions.")
     return "\n".join(lines)
 
 def table_repair(gen_dir: Path | None = None) -> str:
@@ -224,7 +290,8 @@ class Report:
 def build_report(level: int | None = None,
                  results_dir: Path | None = None,
                  gen_dir: Path | None = None,
-                 metric: str = "pass_at_1") -> Report:
+                 metric: str = "pass_at_1",
+                 build_errors=None) -> Report:
     results_dir = results_dir or RESULTS_DIR
     gen_dir = gen_dir or GENERATIONS_DIR
 
@@ -241,8 +308,9 @@ def build_report(level: int | None = None,
         ("1. fast_p by arm", table_fast_p(results_by_arm, level, metric=metric)
          if results_by_arm else "(no timed results; run evaluate.py)"),
         ("2. Retrieval vs random context", table_retrieval_control(results_by_arm, level)),
-        ("3. Error profile", table_error_profile(error_profile(gen_dir, level))),
-        ("4. Failure attribution", table_attribution(attribution_profile(gen_dir, level))),
+        ("3. Error profile", table_error_profile(error_profile(gen_dir, level, build_errors))),
+        ("4. Failure attribution",
+         table_attribution(attribution_profile(gen_dir, level, build_errors))),
         ("5. Repair effectiveness", table_repair(gen_dir)),
     ]
     return Report(level=level, sections=sections)
@@ -252,7 +320,10 @@ def main() -> int:
     ap.add_argument("--levels", default="1")
     ap.add_argument("--metric", default="pass_at_1", choices=["pass_at_1", "best_at_k"])
     ap.add_argument("--out", default=None, help="also write to this file")
+    ap.add_argument("--log", default=None,
+                    help="run log to recover compiler messages KernelBench dropped")
     args = ap.parse_args()
+    build_errors = build_errors_from_log(Path(args.log)) if args.log else None
 
     profile = detect_profile()
     if not profile.trust_timing:
@@ -261,7 +332,7 @@ def main() -> int:
 
     chunks = []
     for lv in (int(x) for x in args.levels.split(",")):
-        text = build_report(level=lv, metric=args.metric).render()
+        text = build_report(level=lv, metric=args.metric, build_errors=build_errors).render()
         print(text)
         print()
         chunks.append(text)
