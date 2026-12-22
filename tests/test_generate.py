@@ -300,3 +300,21 @@ def test_summarize_runs_on_real_records(monkeypatch, tmp_path):
                   max_repair_rounds=0, verbose=False)
     out = G.summarize(G.load_records(p))
     assert "level" in out and "1" in out
+
+def _rec(uid, labels):
+    return G.GenerationRecord(task_uid=uid, arm="repair", sample_idx=0, level=1,
+                              attempts=[G.Attempt(round=i, response=0, error_label=l)
+                                        for i, l in enumerate(labels)])
+
+
+def test_drop_unrepaired_only_removes_records_that_missed_their_retry(tmp_path):
+    p = tmp_path / "repair.jsonl"
+    recs = [_rec("L1_P1", ["build_output_lost"]),                  # missed its retry
+            _rec("L1_P2", ["build_output_lost", "python_wrapper"]),  # was retried
+            _rec("L1_P3", ["python_wrapper", "syntax"]),
+            _rec("L1_P4", ["out_of_memory"])]                       # not repairable
+    p.write_text("".join(r.to_json() + "\n" for r in recs), encoding="utf-8")
+    assert G.drop_unrepaired(p) == 1
+    assert [r.task_uid for r in G.load_records(p)] == ["L1_P2", "L1_P3", "L1_P4"]
+    assert G.drop_unrepaired(p) == 0
+    assert G.completed_keys(p) == {"L1_P2|repair|0", "L1_P3|repair|0", "L1_P4|repair|0"}

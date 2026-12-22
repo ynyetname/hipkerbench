@@ -373,6 +373,33 @@ def completed_keys(path: Path) -> set[str]:
                 continue
     return keys
  
+def drop_unrepaired(path: Path) -> int:
+    """Remove records whose retry was skipped because the compiler message was lost.
+
+    Before the fix in kbench._recover_compile_error, a build error containing
+    "lock" (as in BlockSize) lost its message, so the repair arm had nothing to
+    send back and never retried. Dropping those records makes them run again.
+    """
+    if not path.is_file():
+        return 0
+    keep, dropped = [], 0
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            rec = GenerationRecord.from_json(line)
+        except (json.JSONDecodeError, TypeError, KeyError):
+            keep.append(line)
+            continue
+        if len(rec.attempts) == 1 and rec.attempts[0].error_label == "build_output_lost":
+            dropped += 1
+        else:
+            keep.append(line)
+    if dropped:
+        path.write_text("".join(l + "\n" for l in keep), encoding="utf-8")
+    return dropped
+
+
 def load_records(path: Path) -> list[GenerationRecord]:
     if not path.is_file():
         raise FileNotFoundError(f"No generations at {path}. Run generate.py first.")
@@ -495,6 +522,11 @@ def main(argv: list[str] | None = None) -> int:
     for arm in arms:
         rounds = REPAIR_ROUNDS.get(arm, 0)
         print(f"\n=== {arm} (repair rounds: {rounds}) ===")
+        # Test split only: the training kernels have already been used for fine-tuning.
+        if rounds and args.split == "test":
+            n = drop_unrepaired(out_dir / f"{arm}.jsonl")
+            if n:
+                print(f"[{arm}] redoing {n} records that never got their retry")
         path = run_arm(tasks, arm, model, retrieve=retrieve, k_samples=args.k,
                        out_dir=out_dir, max_repair_rounds=rounds,
                        device=eval_device)

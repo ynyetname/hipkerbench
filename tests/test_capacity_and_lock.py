@@ -250,3 +250,27 @@ def test_corrupt_cache_is_ignored(tmp_path):
     cache.write_text("{not json")
     kept, _ = _filter([_task(tmp_path, 4)], FakeEval({"L1_P4": "ok"}), cache)
     assert len(kept) == 1
+
+
+def test_recompile_makes_torch_forget_the_failed_build(monkeypatch):
+    # torch skips a rebuild of sources it already tried in this process, which
+    # turned every "lock" compile error into "cannot open shared object file".
+    versioner = types.SimpleNamespace(entries={"matmul": ("v0", 123)})
+    ext = types.ModuleType("torch.utils.cpp_extension")
+    ext.JIT_EXTENSION_VERSIONER = versioner
+    monkeypatch.setitem(sys.modules, "torch.utils.cpp_extension", ext)
+    seen = {}
+
+    def eval_kernel_against_ref(**kwargs):
+        return None
+
+    def load_custom_model(src, context, build_dir):
+        seen["entries_at_rebuild"] = dict(versioner.entries)
+        raise RuntimeError(BLOCK_ERROR)
+
+    calls = _fake_kernelbench(monkeypatch, load_raises=None)
+    sys.modules["kernelbench.eval"].eval_kernel_against_ref = eval_kernel_against_ref
+    sys.modules["kernelbench.eval"].load_custom_model = load_custom_model
+    r = _evaluate()
+    assert seen["entries_at_rebuild"] == {}
+    assert r.compile_error is CompileError.UNDEFINED_IDENTIFIER

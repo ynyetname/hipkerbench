@@ -136,6 +136,14 @@ def kernelbench_importable() -> bool:
 def _recover_compile_error(prepared_source: str, build_dir: str) -> str | None:
     """Compile the kernel again and return the error text, or None if it builds."""
     from kernelbench.eval import load_custom_model
+    # torch remembers the sources it already tried to build in this process and
+    # skips the rebuild, so the import fails with "cannot open shared object
+    # file" and the compiler message is lost. Make it forget them first.
+    try:
+        from torch.utils.cpp_extension import JIT_EXTENSION_VERSIONER
+        JIT_EXTENSION_VERSIONER.entries.clear()
+    except ImportError:
+        pass
     try:
         load_custom_model(prepared_source, {}, build_dir)
         return None
