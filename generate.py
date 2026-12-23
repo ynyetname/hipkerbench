@@ -1,4 +1,5 @@
 from __future__ import annotations
+import faulthandler
 import hashlib
 import json
 import time
@@ -185,6 +186,32 @@ RetrieveFn = Callable[[Task, PromptSpec], list[str]]
 
 # Consecutive kernels failing inside the HIP headers before the run is stopped.
 TOOLCHAIN_STREAK_LIMIT = 3
+
+# One kernel normally takes 2-15 minutes (two rounds for the repair arm). Past
+# this, the process prints where every thread is stuck and exits; the next run
+# records that kernel as a failure instead of hanging on it again.
+HANG_LIMIT_S = 40 * 60
+
+
+def record_hang(marker: Path, path: Path, done: set[str], tasks: list[Task]) -> str | None:
+    """Write a failure record for the kernel a previous run was stuck on."""
+    if not marker.is_file():
+        return None
+    key = marker.read_text(encoding="utf-8").strip()
+    marker.unlink()
+    if not key or key in done:
+        return None
+    uid, arm, idx = key.split("|")
+    level = next((t.level for t in tasks if t.uid == uid), 0)
+    rec = GenerationRecord(
+        task_uid=uid, arm=arm, sample_idx=int(idx), level=level,
+        attempts=[Attempt(round=0, response="", error_label="hang",
+                          attribution="generation_failure",
+                          error=f"no result after {HANG_LIMIT_S // 60} minutes; stopped")])
+    with path.open("a", encoding="utf-8") as f:
+        f.write(rec.to_json() + "\n")
+    done.add(key)
+    return key
  
 def generate_one(
     task: Task,
@@ -314,6 +341,10 @@ def run_arm(
         print(f"[{spec.name}] resuming: {len(done)} records already on disk")
  
     tasks = list(tasks)
+    marker = path.with_suffix(".running")
+    hung = record_hang(marker, path, done, tasks)
+    if verbose and hung:
+        print(f"[{spec.name}] {hung} hung last time; recorded as a failure")
     todo = [(t, i) for t in tasks for i in range(k)
             if f"{t.uid}|{spec.name}|{i}" not in done]
  
@@ -328,10 +359,16 @@ def run_arm(
                 print(f"[{spec.name}] time budget reached after {n - 1} -- stopping "
                       "cleanly; the next session resumes from here")
                 break
-            record = generate_one(
-                task, spec, model, sample_idx=sample_idx, retrieve=retrieve,
-                max_repair_rounds=max_repair_rounds, device=device,
-            )
+            marker.write_text(f"{task.uid}|{spec.name}|{sample_idx}", encoding="utf-8")
+            faulthandler.dump_traceback_later(HANG_LIMIT_S, exit=True)
+            try:
+                record = generate_one(
+                    task, spec, model, sample_idx=sample_idx, retrieve=retrieve,
+                    max_repair_rounds=max_repair_rounds, device=device,
+                )
+            finally:
+                faulthandler.cancel_dump_traceback_later()
+                marker.unlink(missing_ok=True)
             final = record.attempts[-1] if record.attempts else None
             if final is not None and final.attribution == "toolchain_failure":
                 toolchain_streak += 1
@@ -353,7 +390,7 @@ def run_arm(
                 mark = "ok " if record.succeeded else "   "
                 extra = " (repaired)" if record.repair_helped else ""
                 print(f"  [{n}/{len(todo)}] {mark}{task.uid} s{sample_idx}"
-                      f" r{len(record.attempts) - 1}{extra}")
+                      f" r{len(record.attempts) - 1}{extra}", flush=True)
  
     return path
  

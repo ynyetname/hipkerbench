@@ -318,3 +318,26 @@ def test_drop_unrepaired_only_removes_records_that_missed_their_retry(tmp_path):
     assert [r.task_uid for r in G.load_records(p)] == ["L1_P2", "L1_P3", "L1_P4"]
     assert G.drop_unrepaired(p) == 0
     assert G.completed_keys(p) == {"L1_P2|repair|0", "L1_P3|repair|0", "L1_P4|repair|0"}
+
+
+def test_a_kernel_that_hung_is_recorded_as_a_failure_and_skipped(tmp_path, monkeypatch):
+    _script(monkeypatch, [_result(True, True)])
+    tasks = [_task(19, tmp=tmp_path), _task(20, tmp=tmp_path)]
+    path = tmp_path / "base.jsonl"
+    path.with_suffix(".running").write_text(f"{tasks[0].uid}|base|0", encoding="utf-8")
+    lm = StubLM()
+    G.run_arm(tasks, "base", lm, k_samples=1, out_dir=tmp_path,
+              max_repair_rounds=0, verbose=False)
+    recs = {r.task_uid: r for r in G.load_records(path)}
+    assert lm.calls == 1                       # only the second task was generated
+    assert recs[tasks[0].uid].attempts[0].error_label == "hang"
+    assert recs[tasks[0].uid].attempts[0].attribution == "generation_failure"
+    assert not recs[tasks[0].uid].succeeded
+    assert not path.with_suffix(".running").exists()
+
+
+def test_no_marker_is_left_after_a_normal_run(tmp_path, monkeypatch):
+    _script(monkeypatch, [_result(True, True)])
+    G.run_arm([_task(19, tmp=tmp_path)], "base", StubLM(), k_samples=2, out_dir=tmp_path,
+              max_repair_rounds=0, verbose=False)
+    assert not (tmp_path / "base.running").exists()

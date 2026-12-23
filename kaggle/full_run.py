@@ -9,11 +9,13 @@ LEVELS = "1"
 K = 3                     # samples per task, train split
 K_TEST = 3                # samples per task, test split
 TIME_BUDGET_HOURS = 11.0  # Kaggle kills sessions at 12 h
+HARD_STOP_HOURS = 11.75   # any command still running then is stopped, so the output is saved
 KB_COMMIT = "423217d9fda91e0c2d67e4a43bf62f96f6d104f1"
 
 import glob
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -30,10 +32,37 @@ REPORT = DATA / "report.txt"
 
 def sh(cmd, cwd=None, check=True):
     print(f"\n$ {cmd}", flush=True)
-    r = subprocess.run(cmd, shell=True, cwd=cwd)
-    if check and r.returncode:
-        raise SystemExit(f"failed ({r.returncode}): {cmd}")
-    return r.returncode
+    limit = max(60, HARD_STOP_HOURS * 3600 - (time.time() - START))
+    p = subprocess.Popen(cmd, shell=True, cwd=cwd, start_new_session=True)
+    try:
+        rc = p.wait(timeout=limit)
+    except subprocess.TimeoutExpired:
+        rc = -9
+        print(f"Out of session time; stopped: {cmd}")
+    # Kill whatever the command left running (e.g. a kernel test after a hang),
+    # so it cannot hold GPU memory.
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    p.wait()
+    if rc == -9:
+        return rc
+    if check and rc:
+        raise SystemExit(f"failed ({rc}): {cmd}")
+    return rc
+
+
+def generate(cmd):
+    """generate.py exits if a kernel hangs; rerun it so it records that kernel and carries on."""
+    for _ in range(5):
+        rc = sh(cmd, check=False)
+        hung = glob.glob(str(DATA / "generations" / "**" / "*.running"), recursive=True)
+        if rc == 0 or rc == -9 or not hung or hours_left() <= 0.25:
+            break
+        print("A kernel hung; running again, it will be recorded as a failure.")
+    if rc and rc != -9 and not hung:
+        raise SystemExit(f"failed ({rc}): {cmd}")
 
 
 def hours_left():
@@ -80,6 +109,7 @@ if not KB.exists():
     sh(f"git clone -q --filter=blob:none https://github.com/ScalingIntelligence/KernelBench.git {KB}")
     sh(f"git -C {KB} checkout -q {KB_COMMIT}")
 
+os.environ["PYTHONUNBUFFERED"] = "1"   # so the log shows progress as it happens
 os.environ["HIPKB_KERNELBENCH"] = str(KB)
 os.environ["HIPKB_DATA"] = str(DATA)
 os.environ["HIPKB_HIP_INCLUDE"] = str(Path.home() / "hip-nvidia" / "include")
@@ -98,7 +128,7 @@ common = f"--levels {LEVELS} --k {K}"
 test_common = f"--levels {LEVELS} --k {K_TEST}"
 
 if stage("2. train_gen: kernels for the training tasks"):
-    sh(f"python generate.py --split train --arms base,repair {common}")
+    generate(f"python generate.py --split train --arms base,repair {common}")
 
 if stage("3. sft_data") and not (DATA / "sft" / "train.jsonl").is_file():
     sh(f"python sft_data.py --levels {LEVELS}")
@@ -111,10 +141,10 @@ if stage("4. train: QLoRA fine-tune") and not (ADAPTER / "adapter_config.json").
             print("Training failed; continuing with the other stages, it is retried next session.")
 
 if stage("5. test_gen: base, rag, rand, repair"):
-    sh(f"python generate.py --arms base,rag,rand,repair {test_common}")
+    generate(f"python generate.py --arms base,rag,rand,repair {test_common}")
 
 if stage("6. test_gen_sft: sft, rag_sft") and (ADAPTER / "adapter_config.json").is_file():
-    sh(f"python generate.py --arms sft,rag_sft --adapter {ADAPTER} {test_common}")
+    generate(f"python generate.py --arms sft,rag_sft --adapter {ADAPTER} {test_common}")
 
 if stage("7. evaluate: timing and fast_p"):
     sh(f"python evaluate.py --levels {LEVELS}")
