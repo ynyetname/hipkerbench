@@ -14,10 +14,12 @@ KB_COMMIT = "423217d9fda91e0c2d67e4a43bf62f96f6d104f1"
 
 import glob
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -28,12 +30,45 @@ KB = WORK / "KernelBench"
 DATA = WORK / "hipkb-data"
 ADAPTER = DATA / "sft" / "run" / "adapter"
 REPORT = DATA / "report.txt"
+RUN_LOG = WORK / "run.log"   # full output of every command; saved with the notebook output
+
+# Lines from RUN_LOG that are also shown in the notebook log.
+SHOW = re.compile(r"\[\d+/\d+\]|resuming|to generate|redoing|hung|time budget|records to process|"
+                  r"pass@|^\s*\d+\s+\d+\s+[\d.]+%|split:|train_loss|adapter saved|"
+                  r"training examples|failed|Traceback|SystemExit|GPU:|importable")
+
+
+def follow(pos, stop):
+    """Echo the important new lines of RUN_LOG until stop is set."""
+    with open(RUN_LOG, "rb") as f:
+        f.seek(pos)
+        while True:
+            raw = f.readline()
+            if raw.endswith(b"\n"):
+                line = raw.decode("utf-8", errors="replace").rstrip()
+                if SHOW.search(line):
+                    print(line[:300], flush=True)
+                continue
+            if stop.is_set():
+                return
+            f.seek(-len(raw), 1)   # half-written line: read it again later
+            time.sleep(2)
 
 
 def sh(cmd, cwd=None, check=True):
     print(f"\n$ {cmd}", flush=True)
     limit = max(60, HARD_STOP_HOURS * 3600 - (time.time() - START))
-    p = subprocess.Popen(cmd, shell=True, cwd=cwd, start_new_session=True)
+    # Output goes to a file, not the notebook: when Kaggle stops reading a
+    # command's output, the next print blocks forever (sessions 3 and 4 hung
+    # that way after about 6 hours).
+    log = open(RUN_LOG, "a", encoding="utf-8")
+    log.write(f"\n$ {cmd}\n")
+    log.flush()
+    stop = threading.Event()
+    echo = threading.Thread(target=follow, args=(RUN_LOG.stat().st_size, stop), daemon=True)
+    echo.start()
+    p = subprocess.Popen(cmd, shell=True, cwd=cwd, start_new_session=True,
+                         stdout=log, stderr=subprocess.STDOUT)
     try:
         rc = p.wait(timeout=limit)
     except subprocess.TimeoutExpired:
@@ -46,6 +81,9 @@ def sh(cmd, cwd=None, check=True):
     except ProcessLookupError:
         pass
     p.wait()
+    log.close()
+    stop.set()
+    echo.join(10)
     if rc == -9:
         return rc
     if check and rc:

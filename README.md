@@ -138,6 +138,8 @@ That runs everything, from setup to the final report. It stops itself at 11 hour
 so Kaggle doesn't kill it at 12. If the log ends with `NOT FINISHED YET`, add the
 notebook's output as an input and save a new version, and it picks up where it
 left off. When you see `ALL STAGES DONE`, the report is at `hipkb-data/report.txt`.
+The notebook log shows only progress lines; the full output of every command is
+in `run.log` in the notebook's output.
 
 ### On your own NVIDIA machine
 
