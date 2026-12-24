@@ -104,6 +104,14 @@ def time_reference(task: Task, device: int = 0,
             torch.cuda.synchronize(dev)
             times.append(start.elapsed_time(end))
 
+    # The kernel under test runs in a child process on the same GPU. Hand this
+    # memory back, or it piles up task after task and the kernels run out.
+    del model, inputs
+    import gc
+    gc.collect()
+    with torch.cuda.device(dev):
+        torch.cuda.empty_cache()
+
     times.sort()
     # Median, not mean: a single scheduler hiccup or a clock boost transition
     # skews a mean badly over 100 trials.
@@ -140,6 +148,9 @@ def evaluate_arm(
 
     records = load_records(gen_dir / f"{arm}.jsonl")
     out_path = out_dir / f"{arm}.jsonl"
+    redo = drop_lost(out_path, records)
+    if redo and verbose:
+        print(f"[{arm}] timing {redo} passing kernels again (lost to a full GPU last time)")
     done = _completed_keys(out_path)
     baselines = BaselineCache(out_dir / BASELINE_FILE)
 
@@ -190,6 +201,7 @@ def evaluate_arm(
                     baseline_ms=baseline_ms if kr.timing_trusted else None,
                     timing_trusted=kr.timing_trusted,
                     attribution=kr.attribution,
+                    error="" if kr.correct else (kr.raw_error or "incorrect on re-run")[:500],
                 )
             except Exception as e:  # noqa: BLE001
                 res = TimedResult(
@@ -209,6 +221,29 @@ def evaluate_arm(
                 print(f"  [{n}/{len(todo)}] {res.task_uid} s{res.sample_idx} {tag}")
 
     return out_path
+
+def drop_lost(path: Path, records: list[GenerationRecord]) -> int:
+    """Remove results to time again: kernels that passed in generation but failed
+    the re-run with no error saved, or with an out-of-memory error. Before the
+    memory fix, the reference models filled the GPU and those kernels never ran."""
+    if not path.is_file():
+        return 0
+    passed = {f"{r.task_uid}|{r.sample_idx}" for r in records if timeable(r)}
+    keep, dropped = [], 0
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        d = json.loads(line)
+        lost = (not d.get("correct")
+                and f"{d.get('task_uid')}|{d.get('sample_idx')}" in passed
+                and (not d.get("error") or "out of memory" in d["error"].lower()))
+        if lost:
+            dropped += 1
+        else:
+            keep.append(line)
+    if dropped:
+        path.write_text("".join(l + "\n" for l in keep), encoding="utf-8")
+    return dropped
 
 def _completed_keys(path: Path) -> set[str]:
     if not path.is_file():
