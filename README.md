@@ -70,7 +70,7 @@ groups. It wasn't run.
 Run 5 ran on Kaggle's T4 GPUs over several sessions. Of the 40 test tasks, 24
 fit in the T4's 16 GB of memory. Each arm wrote three kernels per task, 72 in all.
 
-<p align="center"><img src="results/correct_by_arm.svg" alt="Test tasks solved per arm, out of 24: base 6, rand 3, rag 4, sft 7, rag_sft 9, repair 4" width="428"></p>
+<p align="center"><img src="results/correct_by_arm.png" alt="Test tasks solved per arm, out of 24: base 6, rand 3, rag 4, sft 7, rag_sft 9, repair 4" width="560"></p>
 
 | Arm | Tasks solved (of 24) | Correct kernels (of 72) | Fastest vs PyTorch | Which tasks |
 |---|---|---|---|---|
@@ -201,7 +201,7 @@ run_all.py     every stage, on your own GPU machine
 kaggle/        full_run.py: the whole experiment in one Kaggle cell
 scripts/       HIP header setup and a smoke test
 tests/         tests that run without a GPU
-images/        the flowcharts, with .excalidraw files to edit them
+images/        the flowcharts (edit the .excalidraw files at excalidraw.com)
 results/       final report (PDF), results chart and the raw run reports
 ```
 
