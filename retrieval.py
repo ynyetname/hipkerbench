@@ -73,7 +73,7 @@ class Index:
         # Vectors are normalised at encode time, so the dot product is cosine.
         scores = self.vectors @ q
         k = min(k, len(self))
-        # argpartition finds the top k without sorting all 3,369.
+        # argpartition finds the top k without sorting every chunk.
         top = np.argpartition(-scores, k - 1)[:k]
         top = top[np.argsort(-scores[top])]
         return [Hit(self.chunks[i], float(scores[i])) for i in top]

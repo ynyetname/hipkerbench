@@ -2,7 +2,7 @@
 
 Can a small open model write working **HIP GPU kernels**? And if it can't, do the
 usual tricks help: giving it documentation, fine-tuning it, or showing it the
-compiler error?
+error and asking again?
 
 This project tests that. It asks **Qwen2.5-Coder-7B-Instruct** to write HIP
 kernels for [KernelBench](https://github.com/ScalingIntelligence/KernelBench)
@@ -14,7 +14,7 @@ don't need any AMD hardware.
 > Fine-tuning is the one thing that helped: fine-tuning plus docs solved **9 of 24**
 > tasks and fine-tuning alone 7, against 6 for the plain model. Docs on their own
 > didn't help, and relevant docs did no better than random ones. Showing the model
-> its compiler error fixed **1 of 66** kernels.
+> its own error fixed **1 of 66** kernels.
 
 ## Background
 
@@ -30,25 +30,18 @@ question on AMD MI350X. I kept their question and tightened the method:
   together, so their effects can be told apart.
 - **Failures are labelled automatically.** Every failure is classified from the
   compiler or runtime message, not by hand.
-- **The compiler gets a say.** One arm sends the compiler error back to the model
-  once. It's a cheap baseline that fine-tuning should beat.
+- **The model gets one retry.** One arm sends the compile or run-time error back to
+  the model once. It's a cheap baseline that fine-tuning should beat.
 - **AMD-only mistakes are caught.** AMD groups threads in 64s and NVIDIA in 32s. A
   lint flags kernels that assume 64, so a mistake caused by the hardware isn't
   blamed on the model.
 
 ## How it works
 
-```mermaid
-flowchart LR
-    KB["KernelBench level 1<br/>100 tasks"] -->|"60 train"| TR["Generate on train tasks,<br/>then QLoRA fine-tune"]
-    KB -->|"40 test"| G["Generate on test tasks<br/>6 arms"]
-    TR -->|"adapter"| G
-    D["HIP docs + ROCm examples<br/>3,238 chunks"] -->|"retrieval"| G
-    G --> E["Compile, check, time<br/>→ report.txt"]
-```
+<p align="center"><img src="images/overview.png" alt="How the experiment works: KernelBench tasks are split into 60 train and 40 test tasks, each arm prompts Qwen2.5-Coder-7B three times per task with retrieved HIP docs and ROCm examples for some arms, every kernel is compiled and checked, correct train kernels are used for QLoRA fine-tuning, and test kernels are timed and reported" width="760"></p>
 
 The fine-tuning data is built from the training kernels that came out correct,
-plus any kernels the compiler loop managed to fix.
+plus any kernels the repair arm managed to fix.
 
 HIP is used **header-only**. With `__HIP_PLATFORM_NVIDIA__` defined,
 `hip_runtime.h` maps everything onto CUDA, and nvcc compiles the kernel like any
@@ -56,16 +49,7 @@ other CUDA code. You don't need to install ROCm.
 
 Here is what happens to each kernel the model writes:
 
-```mermaid
-flowchart LR
-    P["Prompt<br/>+ docs for some arms"] --> M["Model writes<br/>kernel + wrapper"]
-    M --> C{"Compiles?"}
-    C -- yes --> R{"Matches<br/>PyTorch?"}
-    R -- yes --> T["Timed against<br/>PyTorch"]
-    C -- no --> CE["Compile<br/>error label"]
-    R -- no --> RE["Runtime<br/>error label"]
-    CE -. "repair arm:<br/>one retry" .-> M
-```
+<p align="center"><img src="images/kernel.png" alt="What happens to each kernel: the prompt is built for the arm, the model writes a HIP kernel, a PyTorch binding and a Python wrapper, the checker compiles it and compares it with PyTorch, failures get an error label and the repair arm gets one more try, and correct kernels are timed" width="760"></p>
 
 ### The arms
 
@@ -76,7 +60,7 @@ flowchart LR
 | `rand` | **random** | no | no | is it the docs, or just a longer prompt? |
 | `sft` | none | yes | no | does fine-tuning help on its own? |
 | `rag_sft` | relevant | yes | no | do the two add up? |
-| `repair` | relevant | no | 1 round | does the compiler error help? |
+| `repair` | relevant | no | 1 round | does seeing the error help? |
 
 The code has a seventh arm, `hint`, which warns the model about 64-thread
 groups. It wasn't run.
@@ -99,13 +83,13 @@ fit in the T4's 16 GB of memory. Each arm wrote three kernels per task, 72 in al
 
 Fine-tuning is the only change that moved the numbers up. Docs alone did slightly
 worse than no docs, and relevant docs were about as good as random ones (4 tasks
-against 3). The compiler loop retried 66 kernels and fixed one. Run 4, with one
-try per task, showed the same pattern: fine-tuning got 3 tasks and every other
-arm 1 or 2.
+against 3). The repair arm retried 66 kernels (39 compile errors, 27 run-time
+errors) and fixed one. Run 4, with one try per task, showed the same pattern:
+fine-tuning got 3 tasks and every other arm 1 or 2.
 
 **Speed.** 26 of the 42 correct kernels ran faster than PyTorch, but only just.
 The fastest ran at 1.26× (a 2D convolution, P62), and none reached 1.5×. The two
-matrix multiplies (P6, P15) ran 6 to 20 times slower than cuBLAS.
+matrix multiplies (P6, P15) ran 6 to 21 times slower than cuBLAS.
 
 **Why kernels failed.** Across all six arms the model wrote 432 kernels, and 390
 of them failed:
@@ -113,30 +97,34 @@ of them failed:
 | Cause | Count |
 |---|---|
 | Python wrapper wrong (the kernel compiled, but the code calling it broke) | 116 |
-| Undefined variable or function | 64 |
-| Compile failed, message lost (an old bug, see below) | 48 |
+| Undefined variable or function | 79 |
+| Made-up thread index, e.g. `blockIdx.w` | 49 |
 | Wrong numbers or output shape | 32 |
 | Mistake binding the kernel to PyTorch | 23 |
-| Made-up thread index, e.g. `blockIdx.w` | 22 |
 | Illegal memory access | 21 |
 | Syntax error, or a reply that couldn't be parsed | 17 |
 | Invalid launch argument | 13 |
-| Other (memory, timeouts, missing headers and so on) | 34 |
+| Other (memory, timeouts, missing headers, unrecognised errors) | 40 |
 
 Only one kernel used a HIP function that doesn't exist, and none went wrong
 because of the 64-vs-32 thread difference. The model was tripping over basic C++
 and glue code, not missing HIP knowledge, which explains why the documentation
 didn't help.
 
-The 48 lost messages are all in `base`, `rag` and `rand`, which ran before a bug
-was fixed: KernelBench drops compiler errors that contain the word "lock" (as in
-`BlockSize`). Those kernels still count as failures; only the reason is missing.
+The raw report shows 48 of these as `build_output_lost`. KernelBench drops
+compiler errors that contain the word "lock" (as in `BlockSize`), and `base`,
+`rag` and `rand` ran before I worked around that. The table above uses the
+messages recovered from the Kaggle log, which explain 45 of the 48. The other 3
+are counted under Other.
 
-> **About the reports.** `results/report_v5_kaggle.txt` is run 5's raw report from
-> Kaggle, and the numbers above come from it. `results/report_v4_kaggle.txt` is
-> run 4's. It was written before the failure labels were fixed, so most failures
-> show up as `unknown`. To rebuild a report from a run's data:
-> `HIPKB_DATA=<data dir> python report.py --levels 1 --log <kaggle log> --out report.txt`
+> **About the reports.** The full write-up is
+> [`results/final_report_v5.pdf`](results/final_report_v5.pdf).
+> `results/report_v5_kaggle.txt` is run 5's raw report from Kaggle, and
+> `results/report_v4_kaggle.txt` is run 4's. Run 4's was written before the failure
+> labels were fixed, so most failures show up as `unknown`. To rebuild a report
+> from a run's data and recover dropped compiler messages:
+> `HIPKB_DATA=<data dir> python report.py --levels 1 --log <run.log> --out report.txt`.
+> Runs from before `run.log` existed have those messages in the Kaggle notebook log.
 
 ## Running it
 
@@ -182,7 +170,7 @@ python -m pytest tests/ -q    # about 230 tests, under a minute
 
 | | |
 |---|---|
-| Model | Qwen2.5-Coder-7B-Instruct, temperature 0.7, up to 1,536 new tokens |
+| Model | Qwen2.5-Coder-7B-Instruct in 4-bit (NF4), temperature 0.7, up to 1,536 new tokens |
 | Samples | 3 per test task and per training task (run 4 used 1 per test task) |
 | Retrieval | BAAI/bge-large-en-v1.5; 7 reference chunks + 3 example chunks |
 | Fine-tuning | QLoRA, r 16, alpha 32, lr 2e-4, 3 epochs, gradient accumulation 4, max length 2,048 (run 4 used 1 epoch and accumulation 16) |
@@ -199,7 +187,7 @@ tasks.py       KernelBench loading and the train/test split
 corpus.py      fetches and chunks the HIP docs and ROCm examples
 retrieval.py   embedding search, plus the random-chunk control
 prompts.py     the prompt for each arm, and parsing the model's reply
-generate.py    generation with compiler repair; resumable
+generate.py    generation, plus the repair retry; resumable
 kbench.py      compiles and runs a HIP kernel through KernelBench
 lint.py        flags AMD-only assumptions (64-thread groups)
 errors.py      compile and runtime failure labels
@@ -213,7 +201,8 @@ run_all.py     every stage, on your own GPU machine
 kaggle/        full_run.py: the whole experiment in one Kaggle cell
 scripts/       HIP header setup and a smoke test
 tests/         tests that run without a GPU
-results/       results chart and the raw run reports
+images/        the flowcharts, with .excalidraw files to edit them
+results/       final report (PDF), results chart and the raw run reports
 ```
 
 ## Limitations

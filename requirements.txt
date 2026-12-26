@@ -12,6 +12,9 @@ bitsandbytes>=0.43        # 4-bit quantisation; no Windows wheels before 0.43
 peft>=0.12                # LoRA adapters
 datasets>=2.20
 
+# PyTorch needs ninja to build the generated kernels; without it they all fail
+ninja
+
 # KernelBench imports these at import time
 litellm
 python-dotenv

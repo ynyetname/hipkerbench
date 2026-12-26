@@ -156,8 +156,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         import torch
     except ImportError:
-        raise SystemExit("PyTorch is not installed. See the install lines at the top "
-                         "of run_all.py.")
+        raise SystemExit("PyTorch is not installed. See 'On your own NVIDIA machine' "
+                         "in README.md.")
     if not torch.cuda.is_available():
         raise SystemExit("No CUDA GPU visible to PyTorch.")
     arch = torch.cuda.get_device_capability(0)
