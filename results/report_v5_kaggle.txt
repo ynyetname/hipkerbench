@@ -1,0 +1,79 @@
+========================================================================
+RESULTS — level 1
+========================================================================
+
+## 1. fast_p by arm
+
+arm           p=0.0    p=0.5    p=0.8    p=1.0    p=1.5    p=2.0
+----------------------------------------------------------------
+base          9.7%     6.9%     6.9%     5.6%     0.0%     0.0% 
+rand          6.9%     4.2%     4.2%     4.2%     0.0%     0.0% 
+rag           5.6%     5.6%     5.6%     5.6%     0.0%     0.0% 
+sft          12.5%     8.3%     8.3%     6.9%     0.0%     0.0% 
+rag_sft      18.1%    12.5%    12.5%     8.3%     0.0%     0.0% 
+repair        5.6%     5.6%     5.6%     5.6%     0.0%     0.0% 
+
+p=0 is the correctness rate. metric: pass@1
+
+## 2. Retrieval vs random context
+
+arm         correctness   vs base
+---------------------------------
+base              9.7%          
+rand              6.9%     -2.8%
+rag               5.6%     -4.2%
+
+relevant minus random: -1.4%
+(24 tasks, so one task is 4.2%: a gap of one or two tasks is within noise.)
+Neither relevant nor random context beat the baseline: retrieval gave no measurable gain on these tasks.
+
+## 3. Error profile
+
+label                           base      rand       rag       sft   rag_sft    repair
+--------------------------------------------------------------------------------------
+python_wrapper                19.4%     22.2%     25.0%     33.3%     33.3%     27.8% 
+undefined_identifier          15.3%     12.5%     13.9%     20.8%     13.9%     12.5% 
+build_output_lost             23.6%     20.8%     22.2%      0.0%      0.0%      0.0% 
+torch_binding                  4.2%      4.2%      2.8%     11.1%      4.2%      5.6% 
+bad_thread_index               1.4%      0.0%      0.0%      2.8%     11.1%     15.3% 
+illegal_memory_access          5.6%      6.9%     11.1%      1.4%      1.4%      2.8% 
+numeric_mismatch               2.8%      6.9%      2.8%      8.3%      2.8%      2.8% 
+unknown                        6.9%      0.0%      1.4%      5.6%      6.9%      1.4% 
+syntax                         5.6%      4.2%      4.2%      0.0%      1.4%      5.6% 
+shape_mismatch                 0.0%      5.6%      6.9%      0.0%      1.4%      4.2% 
+launch_failure                 4.2%      6.9%      1.4%      0.0%      0.0%      5.6% 
+out_of_memory                  0.0%      1.4%      0.0%      0.0%      0.0%      4.2% 
+timeout                        0.0%      0.0%      0.0%      2.8%      0.0%      1.4% 
+missing_include                0.0%      0.0%      0.0%      1.4%      1.4%      0.0% 
+generation_oom                 0.0%      0.0%      0.0%      0.0%      0.0%      2.8% 
+parse_failure                  0.0%      1.4%      0.0%      0.0%      1.4%      0.0% 
+host_device_misuse             0.0%      0.0%      0.0%      0.0%      1.4%      1.4% 
+resource_limit                 0.0%      0.0%      1.4%      0.0%      1.4%      0.0% 
+link                           1.4%      0.0%      0.0%      0.0%      0.0%      0.0% 
+unknown_hip_api                0.0%      0.0%      1.4%      0.0%      0.0%      0.0% 
+prompt_too_long                0.0%      0.0%      0.0%      0.0%      0.0%      1.4% 
+
+unknown_hip_api: base 0.0% -> rag 1.4% (+1.4%)
+Retrieval did NOT shrink the invented-API bucket. If correctness still improved, it improved for some other reason -- compare against the random-context arm.
+
+## 4. Failure attribution
+
+outcome                   base      rand       rag       sft   rag_sft    repair
+--------------------------------------------------------------------------------
+correct                  9.7%      6.9%      5.6%     12.5%     18.1%      5.6% 
+compile_failure         51.4%     43.1%     45.8%     36.1%     36.1%     40.3% 
+platform_artifact        0.0%      0.0%      0.0%      0.0%      0.0%      0.0% 
+model_error             38.9%     50.0%     48.6%     51.4%     45.8%     50.0% 
+generation_failure       0.0%      0.0%      0.0%      0.0%      0.0%      4.2% 
+
+platform_artifact = wrong answers traced to wave-64 assumptions inherited from AMD docs.
+These are our hardware, not the model. Counting them as model errors would penalise the retrieval arms specifically.
+No wrong answer in any arm was traced to wave-64 assumptions.
+
+## 5. Repair effectiveness
+
+arm            n  round 0  retried  fixed   yield
+-------------------------------------------------
+repair        72        3       66      1      2%
+
+yield = share of retried kernels that a single compiler error fixed.

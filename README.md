@@ -10,10 +10,11 @@ tasks, then compiles each kernel, checks its output against PyTorch and times it
 All of this runs on an ordinary **NVIDIA** GPU through HIP's CUDA backend, so you
 don't need any AMD hardware.
 
-> **The short answer (run 4, 24 test tasks):** not yet. Each setup got between 1
-> and 3 tasks right. Documentation didn't help, and relevant docs did no better
-> than random ones. Fine-tuning came out slightly ahead (3 tasks vs 1), but that is
-> within noise. Showing the model its compiler error fixed **0 of 7** kernels.
+> **The short answer (run 5, 24 test tasks, 3 tries each):** only a little.
+> Fine-tuning is the one thing that helped: fine-tuning plus docs solved **9 of 24**
+> tasks and fine-tuning alone 7, against 6 for the plain model. Docs on their own
+> didn't help, and relevant docs did no better than random ones. Showing the model
+> its compiler error fixed **1 of 66** kernels.
 
 ## Background
 
@@ -78,52 +79,63 @@ flowchart LR
 | `repair` | relevant | no | 1 round | does the compiler error help? |
 
 The code has a seventh arm, `hint`, which warns the model about 64-thread
-groups. It wasn't part of run 4.
+groups. It wasn't run.
 
 ## Results
 
-Run 4 ran on Kaggle's T4 GPUs and took about 9 hours. Of the 40 test tasks, 24
-fit in the T4's 16 GB of memory. Each arm wrote one kernel per task.
+Run 5 ran on Kaggle's T4 GPUs over several sessions. Of the 40 test tasks, 24
+fit in the T4's 16 GB of memory. Each arm wrote three kernels per task, 72 in all.
 
-<p align="center"><img src="results/correct_by_arm.svg" alt="Correct tasks per arm: base 1, rand 1, rag 1, sft 3, rag_sft 2, repair 1, out of 24" width="428"></p>
+<p align="center"><img src="results/correct_by_arm.svg" alt="Test tasks solved per arm, out of 24: base 6, rand 3, rag 4, sft 7, rag_sft 9, repair 4" width="428"></p>
 
-These were the correct kernels, and how fast they ran compared with PyTorch:
+| Arm | Tasks solved (of 24) | Correct kernels (of 72) | Fastest vs PyTorch | Which tasks |
+|---|---|---|---|---|
+| `base` | 6 | 7 | 1.23× | P6, P15, P55, P62, P67, P74 |
+| `rand` | 3 | 5 | 1.09× | P6, P71, P85 |
+| `rag` | 4 | 4 | 1.16× | P62, P67, P73, P78 |
+| `sft` | 7 | 9 | **1.26×** | P6, P55, P62, P67, P71, P73, P74 |
+| `rag_sft` | **9** | **13** | 1.21× | P6, P15, P55, P61, P62, P64, P67, P79, P86 |
+| `repair` | 4 | 4 | 1.15× | P71, P73, P74, P82 |
 
-| Arm | Correct tasks | Speed-up vs PyTorch |
-|---|---|---|
-| `base` | P74 | 0.96× |
-| `rand` | P6 | 0.05× |
-| `rag` | P78 | 1.08× |
-| `sft` | P6, P80, P82 | 0.05×, 1.03×, 1.04× |
-| `rag_sft` | P71, P81 | **1.20×**, 1.01× |
-| `repair` | P71 | 1.16× |
+Fine-tuning is the only change that moved the numbers up. Docs alone did slightly
+worse than no docs, and relevant docs were about as good as random ones (4 tasks
+against 3). The compiler loop retried 66 kernels and fixed one. Run 4, with one
+try per task, showed the same pattern: fine-tuning got 3 tasks and every other
+arm 1 or 2.
 
-Most of these are convolutions, and they run at roughly PyTorch's speed. None
-reached 1.5×.
+**Speed.** 26 of the 42 correct kernels ran faster than PyTorch, but only just.
+The fastest ran at 1.26× (a 2D convolution, P62), and none reached 1.5×. The two
+matrix multiplies (P6, P15) ran 6 to 20 times slower than cuBLAS.
 
-**Why kernels failed.** Across all six arms the model wrote 144 kernels, and 135
-of them failed. About half failed to compile, and the other half failed at run
-time:
+**Why kernels failed.** Across all six arms the model wrote 432 kernels, and 390
+of them failed:
 
 | Cause | Count |
 |---|---|
-| Python wrapper wrong (the kernel compiled, but the code calling it broke) | 38 |
-| Undefined variable or function | 32 |
-| Made-up thread index, e.g. `blockIdx.w` | 20 |
-| Illegal memory access | 12 |
-| Syntax error, or a reply that couldn't be parsed | 9 |
-| Invalid launch argument | 8 |
-| Other (wrong numbers, binding errors, shapes, memory) | 16 |
+| Python wrapper wrong (the kernel compiled, but the code calling it broke) | 116 |
+| Undefined variable or function | 64 |
+| Compile failed, message lost (an old bug, see below) | 48 |
+| Wrong numbers or output shape | 32 |
+| Mistake binding the kernel to PyTorch | 23 |
+| Made-up thread index, e.g. `blockIdx.w` | 22 |
+| Illegal memory access | 21 |
+| Syntax error, or a reply that couldn't be parsed | 17 |
+| Invalid launch argument | 13 |
+| Other (memory, timeouts, missing headers and so on) | 34 |
 
-Not one kernel used a HIP function that doesn't exist, and none went wrong
+Only one kernel used a HIP function that doesn't exist, and none went wrong
 because of the 64-vs-32 thread difference. The model was tripping over basic C++
 and glue code, not missing HIP knowledge, which explains why the documentation
 didn't help.
 
-> **About `results/report_v4_kaggle.txt`.** This is the raw report from Kaggle. It
-> was written before the failure labels were fixed, so most failures show up as
-> `unknown`, and its note on retrieval is wrong. The numbers above come from the
-> same data, re-labelled with the current code:
+The 48 lost messages are all in `base`, `rag` and `rand`, which ran before a bug
+was fixed: KernelBench drops compiler errors that contain the word "lock" (as in
+`BlockSize`). Those kernels still count as failures; only the reason is missing.
+
+> **About the reports.** `results/report_v5_kaggle.txt` is run 5's raw report from
+> Kaggle, and the numbers above come from it. `results/report_v4_kaggle.txt` is
+> run 4's. It was written before the failure labels were fixed, so most failures
+> show up as `unknown`. To rebuild a report from a run's data:
 > `HIPKB_DATA=<data dir> python report.py --levels 1 --log <kaggle log> --out report.txt`
 
 ## Running it
@@ -163,7 +175,7 @@ CUDA 12 and `rocm-7.2.4` for CUDA 13.
 
 ```bash
 pip install -r requirements.txt
-python -m pytest tests/ -q    # about 220 tests, under a minute
+python -m pytest tests/ -q    # about 230 tests, under a minute
 ```
 
 ## Settings
@@ -171,6 +183,7 @@ python -m pytest tests/ -q    # about 220 tests, under a minute
 | | |
 |---|---|
 | Model | Qwen2.5-Coder-7B-Instruct, temperature 0.7, up to 1,536 new tokens |
+| Samples | 3 per test task and per training task (run 4 used 1 per test task) |
 | Retrieval | BAAI/bge-large-en-v1.5; 7 reference chunks + 3 example chunks |
 | Fine-tuning | QLoRA, r 16, alpha 32, lr 2e-4, 3 epochs, gradient accumulation 4, max length 2,048 (run 4 used 1 epoch and accumulation 16) |
 | Correctness | 5 random inputs, atol and rtol 1e-2 |
@@ -200,16 +213,17 @@ run_all.py     every stage, on your own GPU machine
 kaggle/        full_run.py: the whole experiment in one Kaggle cell
 scripts/       HIP header setup and a smoke test
 tests/         tests that run without a GPU
-results/       run 4 report and chart
+results/       results chart and the raw run reports
 ```
 
 ## Limitations
 
-- **The sample is small.** With 24 test tasks and one try each, one task is 4.2%.
-  A difference of one or two tasks between arms could easily be luck.
+- **The sample is small.** With 24 test tasks, one task is 4.2%. The lead of
+  fine-tuning plus docs over the plain model is 3 tasks (13 correct kernels
+  against 7). Fine-tuning came out ahead in both runs, but that isn't proof.
 - **The fine-tuning was weak.** Only 10 training examples made it through
-  filtering, which adds up to a single training step. And since repair fixed
-  nothing, there were no repaired kernels to learn from.
+  filtering, which adds up to 9 training steps. More training data is the obvious
+  next step.
 - **This is NVIDIA, not AMD.** Speed-ups are measured on a T4, so they can't be
   compared with the original paper's MI350X numbers. Results on real AMD hardware
   could differ. The lint estimates that gap but doesn't measure it.
